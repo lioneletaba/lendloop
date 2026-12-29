@@ -1,0 +1,29 @@
+{
+  "secret": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "vectors": [
+    {
+      "name": "loan_event_post",
+      "timestamp": "1767010000",
+      "method": "POST",
+      "pathWithQuery": "/webhook/lendloop/loan-events",
+      "rawBody": "{\"eventId\":\"loan:k17abc:loan.requested\",\"type\":\"loan.requested\",\"loanId\":\"k17abc\",\"toolName\":\"Cordless Hammer Drill\",\"startDate\":\"2027-01-10\",\"endDate\":\"2027-01-12\",\"recipient\":{\"name\":\"Ben Okafor\",\"email\":\"ben@lendloop.example\"},\"actorFirstName\":\"Ana\"}",
+      "expectedHex": "2e723bd68fc34cbabaf9620fc648459831ff675585f2cde5202a37578d8090cb"
+    },
+    {
+      "name": "overdue_claim_get",
+      "timestamp": "1767010000",
+      "method": "GET",
+      "pathWithQuery": "/api/n8n/overdue-loans",
+      "rawBody": "",
+      "expectedHex": "4b92430436b82701a2625d71fc6cef1fc33d7d9aa9077056cf8cbd43e80c4b79"
+    },
+    {
+      "name": "reminder_record_post",
+      "timestamp": "1767010000",
+      "method": "POST",
+      "pathWithQuery": "/api/n8n/reminders/record",
+      "rawBody": "{\"idempotencyKey\":\"overdue:k17abc:2026-12-29\",\"loanId\":\"k17abc\",\"status\":\"sent\"}",
+      "expectedHex": "7210779bf2839204fdf016249c74e1771b0013fe6468997416f9a752cff10fa9"
+    }
+  ]
+}
