@@ -44,7 +44,8 @@ export function BoardShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (me) {
       resyncAttemptedRef.current = false;
-      return;
+      const timer = window.setTimeout(() => setResyncExhausted(false), 0);
+      return () => window.clearTimeout(timer);
     }
     if (ready && me === null) {
       if (!resyncAttemptedRef.current) {

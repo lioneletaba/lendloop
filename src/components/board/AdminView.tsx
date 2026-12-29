@@ -492,7 +492,8 @@ function AdminAutomation() {
     );
   }
 
-  const allReminded = health.overdueNow > 0 && health.remindedToday >= health.overdueNow;
+  const allReminded =
+    !health.overdueTruncated && health.overdueNow > 0 && health.remindedToday >= health.overdueNow;
   // Workflow errors are stored as failed rows too; they get their own list below.
   const failedDeliveries = health.failedEvents.filter((event) => event.type !== "workflow.error");
 
@@ -511,13 +512,20 @@ function AdminAutomation() {
         <dl className="health-stats">
           <div className="health-stat" data-tone={health.overdueNow > 0 ? "warn" : "ok"}>
             <dt>Overdue now</dt>
-            <dd className="tnum">{health.overdueNow}</dd>
+            <dd className="tnum">
+              {health.overdueNow}
+              {health.overdueTruncated ? "+" : ""}
+            </dd>
           </div>
           <div className="health-stat" data-tone={allReminded || health.overdueNow === 0 ? "ok" : "wait"}>
             <dt>Reminded today</dt>
             <dd className="tnum">
               {health.remindedToday}
-              <span className="health-of"> of {health.overdueNow}</span>
+              <span className="health-of">
+                {" "}
+                of {health.overdueNow}
+                {health.overdueTruncated ? "+" : ""}
+              </span>
             </dd>
           </div>
           <div className="health-stat" data-tone={failedDeliveries.length > 0 ? "fail" : "ok"}>

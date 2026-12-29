@@ -153,6 +153,7 @@ See [`n8n/README.md`](n8n/README.md) for the 4-step import guide:
 ```bash
 npm run dev              # http://localhost:3000
 npm run typecheck        # TypeScript strict check
+npm run lint             # ESLint (Next.js core-web-vitals + TypeScript)
 npm test                 # Vitest + convex-test (RBAC, email privacy, statechart, HMAC, idempotency)
 npm run audit:workflows  # Verifies zero secrets/prod URLs/real emails in n8n/workflows/*.json
 ```
@@ -174,6 +175,7 @@ npm run audit:workflows  # Verifies zero secrets/prod URLs/real emails in n8n/wo
 | `N8N_TO_CONVEX_HMAC_SECRET` | Yes | `convex env set` + n8n Credential | `convex env set --prod` + hosted n8n Credential | Signs n8n → Convex HTTP calls |
 | `DEMO_MODE` | No | `convex env set` | `convex env set --prod` | Gates `internal.demo.reset` |
 | `N8N_ENCRYPTION_KEY` | Yes | `n8n/.env` | Railway `n8n` service | Encrypts n8n credentials at rest |
+| `N8N_WEBHOOK_URL` | No | `n8n/.env` (`http://localhost:5678/`) | Railway `n8n` service (`https://<n8n-domain>/`) | Public webhook base URL advertised by n8n |
 | `MP_UI_AUTH` | Yes | Unused (`127.0.0.1` only) | Railway `mailpit` service | Basic Auth protecting hosted Mailpit web UI |
 
 > **Security Guardrail:** `CONVEX_DEPLOY_KEY` is **never** stored as a Railway runtime service variable. Production Convex functions are deployed via CLI (`npx convex deploy`) or a dedicated CI job.
