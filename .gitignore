@@ -11,14 +11,22 @@ out/
 coverage/
 
 # Environment & Secrets (NEVER commit secrets or demo credentials)
-.env
-.env.local
-.env.*.local
-.env.demo.local
-n8n/.env
+.env*
+!.env.example
+n8n/.env*
+!n8n/.env.example
+*.pem
+*.key
 
 # Convex generated/local runtime state
 .convex/
+
+# Local AI / editor tooling artifacts
+.impeccable/
+.claude/
+.agents/
+AGENTS.md
+CLAUDE.md
 
 # OS & Logs
 .DS_Store

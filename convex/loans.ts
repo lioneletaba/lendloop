@@ -20,7 +20,7 @@ type LoanEventType =
   | "loan.cancelled"
   | "loan.returned";
 
-async function enqueueLoanEvent(
+export async function enqueueLoanEvent(
   ctx: MutationCtx,
   loanId: Id<"loans">,
   type: LoanEventType
@@ -81,10 +81,22 @@ export const request = mutation({
     const todayUtc = toUtcDateString();
     validateBorrowDates(args.startDate, args.endDate, todayUtc);
 
+    const existingPending = await ctx.db
+      .query("loans")
+      .withIndex("by_tool_status", (q) => q.eq("toolId", tool._id).eq("status", "pending"))
+      .take(MAX_LIST_ROWS);
+    if (existingPending.some((l) => l.borrowerId === user._id)) {
+      throw new ConvexError("ALREADY_REQUESTED");
+    }
+
     const approvedLoans = await ctx.db
       .query("loans")
       .withIndex("by_tool_status", (q) => q.eq("toolId", tool._id).eq("status", "approved"))
       .take(MAX_LIST_ROWS);
+
+    if (approvedLoans.some((existing) => isLoanOverdue(existing, todayUtc))) {
+      throw new ConvexError("TOOL_OVERDUE");
+    }
 
     const conflict = approvedLoans.some((existing) =>
       loanBlocksDateRange(existing, args.startDate, args.endDate, todayUtc)
@@ -124,6 +136,10 @@ export const approve = mutation({
       .query("loans")
       .withIndex("by_tool_status", (q) => q.eq("toolId", loan.toolId).eq("status", "approved"))
       .take(MAX_LIST_ROWS);
+
+    if (approvedLoans.some((existing) => isLoanOverdue(existing, todayUtc))) {
+      throw new ConvexError("TOOL_OVERDUE");
+    }
 
     const conflict = approvedLoans.some((existing) =>
       loanBlocksDateRange(existing, loan.startDate, loan.endDate, todayUtc)
@@ -238,11 +254,51 @@ export const listIncoming = query({
     const user = await requireUser(ctx);
     const today = assertClientToday(args.todayUtc);
 
-    const loans = await ctx.db
-      .query("loans")
-      .withIndex("by_lender_status", (q) => q.eq("lenderId", user._id))
-      .order("desc")
-      .take(MAX_LIST_ROWS);
+    const [pendingLoans, approvedLoans, returnedLoans, declinedLoans, cancelledLoans] =
+      await Promise.all([
+        ctx.db
+          .query("loans")
+          .withIndex("by_lender_status", (q) =>
+            q.eq("lenderId", user._id).eq("status", "pending")
+          )
+          .order("desc")
+          .take(MAX_LIST_ROWS),
+        ctx.db
+          .query("loans")
+          .withIndex("by_lender_status", (q) =>
+            q.eq("lenderId", user._id).eq("status", "approved")
+          )
+          .order("desc")
+          .take(MAX_LIST_ROWS),
+        ctx.db
+          .query("loans")
+          .withIndex("by_lender_status", (q) =>
+            q.eq("lenderId", user._id).eq("status", "returned")
+          )
+          .order("desc")
+          .take(60),
+        ctx.db
+          .query("loans")
+          .withIndex("by_lender_status", (q) =>
+            q.eq("lenderId", user._id).eq("status", "declined")
+          )
+          .order("desc")
+          .take(40),
+        ctx.db
+          .query("loans")
+          .withIndex("by_lender_status", (q) =>
+            q.eq("lenderId", user._id).eq("status", "cancelled")
+          )
+          .order("desc")
+          .take(40),
+      ]);
+
+    const activeLoans = [...pendingLoans, ...approvedLoans];
+    const historyBudget = Math.max(0, MAX_LIST_ROWS - activeLoans.length);
+    const historyLoans = [...returnedLoans, ...declinedLoans, ...cancelledLoans]
+      .sort((a, b) => b._creationTime - a._creationTime)
+      .slice(0, historyBudget);
+    const loans = [...activeLoans, ...historyLoans];
 
     const approvedByTool = new Map<string, typeof loans>();
     for (const loan of loans) {

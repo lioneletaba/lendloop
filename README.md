@@ -89,10 +89,7 @@ npm install
 cp .env.example .env.local
 cp n8n/.env.example n8n/.env
 ```
-Generate a local encryption key for n8n in `n8n/.env`:
-```bash
-echo "N8N_ENCRYPTION_KEY=$(openssl rand -hex 24)" > n8n/.env
-```
+Replace `N8N_ENCRYPTION_KEY` in `n8n/.env` with a generated 48-character hex key (`openssl rand -hex 24`).
 
 ### 2. Configure Clerk (Required for Roles & Convex Auth)
 1. Create a free Clerk application (**Email + Password** sign-in).
@@ -120,18 +117,24 @@ echo "N8N_ENCRYPTION_KEY=$(openssl rand -hex 24)" > n8n/.env
 npx convex dev --local
 
 # Terminal 2: Configure Convex env vars (generate two distinct 64-char hex secrets)
+CONVEX_TO_N8N="$(openssl rand -hex 32)"
+N8N_TO_CONVEX="$(openssl rand -hex 32)"
 npx convex env set CLERK_JWT_ISSUER_DOMAIN "https://<your-clerk-slug>.clerk.accounts.dev"
 npx convex env set N8N_LOAN_EVENTS_URL "http://localhost:5678/webhook/lendloop/loan-events"
 npx convex env set N8N_OVERDUE_RUN_URL "http://localhost:5678/webhook/lendloop/overdue-run"
-npx convex env set CONVEX_TO_N8N_HMAC_SECRET "$(openssl rand -hex 32)"
-npx convex env set N8N_TO_CONVEX_HMAC_SECRET "$(openssl rand -hex 32)"
+npx convex env set CONVEX_TO_N8N_HMAC_SECRET "$CONVEX_TO_N8N"
+npx convex env set N8N_TO_CONVEX_HMAC_SECRET "$N8N_TO_CONVEX"
 npx convex env set DEMO_MODE "true"
+
+# Read them back anytime when pasting into n8n Credentials:
+#   npx convex env get CONVEX_TO_N8N_HMAC_SECRET
+#   npx convex env get N8N_TO_CONVEX_HMAC_SECRET
 
 # Start n8n (http://127.0.0.1:5678) and Mailpit (http://127.0.0.1:8025)
 docker compose up -d
 ```
 
-> **Alternative (Convex Cloud + Tunnel):** If you prefer a Convex Cloud dev deployment (`npx convex dev`) instead of `--local`, expose local n8n via `cloudflared tunnel --url http://127.0.0.1:5678`, set `N8N_PUBLIC_URL` in `n8n/.env`, point `N8N_LOAN_EVENTS_URL` / `N8N_OVERDUE_RUN_URL` to your tunnel URL, and set `convexSiteUrl` in n8n's `Set: Config` nodes to `https://<your-dev>.convex.site`.
+> **Alternative (Convex Cloud + Tunnel):** If you prefer a Convex Cloud dev deployment (`npx convex dev`) instead of `--local`, expose local n8n via `cloudflared tunnel --url http://127.0.0.1:5678`, set `N8N_WEBHOOK_URL` in `n8n/.env` to your tunnel URL, point `N8N_LOAN_EVENTS_URL` / `N8N_OVERDUE_RUN_URL` to your tunnel URL, and set `convexSiteUrl` in n8n's `Set: Config` nodes to `https://<your-dev>.convex.site`.
 
 ### 4. Import n8n Workflows & Create Credentials
 See [`n8n/README.md`](n8n/README.md) for the 4-step import guide:

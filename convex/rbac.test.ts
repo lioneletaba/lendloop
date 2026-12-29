@@ -2,7 +2,7 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
-import { parseRoleFromIdentity } from "./lib/auth";
+import { extractDisplayName, parseRoleFromIdentity } from "./lib/auth";
 import { addUtcDays, toUtcDateString } from "./lib/dates";
 import schema from "./schema";
 
@@ -82,6 +82,12 @@ describe("Role claim parser & RBAC permission matrix", () => {
     expect(synced.name).not.toContain("@");
     expect(synced.role).toBe("user");
     assertZeroEmailLeak(synced, "users.ensureCurrent");
+
+    // Control chars in display names are stripped before storing/sending
+    const clean = extractDisplayName(
+      makeIdentity({ subject: "u_ctrl", name: "Ana\r\nCosta", email: "ana@example.com" }) as never
+    );
+    expect(clean).toBe("Ana Costa");
 
     const noEmail = t.withIdentity(
       makeIdentity({
@@ -266,6 +272,38 @@ describe("Role claim parser & RBAC permission matrix", () => {
     expect(removedTool?.removedAt).toBeTypeOf("number");
     expect(declinedLoan?.status).toBe("declined");
     expect(declinedLoan?.statusReason).toBe("tool_removed");
+
+    // Owner-side tools.remove records removedAs: "owner" and enqueues loan.declined outbox event
+    const ownerToolId = await ben.mutation(api.tools.create, {
+      name: "Tape Measure",
+      category: "hand_tools",
+      condition: "new",
+      description: "25ft locking tape",
+    });
+    const ownerPendingLoanId = await ana.mutation(api.loans.request, {
+      toolId: ownerToolId,
+      startDate: addUtcDays(today, 6),
+      endDate: addUtcDays(today, 7),
+    });
+    await ben.mutation(api.tools.remove, { toolId: ownerToolId });
+    const { ownerRemoved, ownerDeclineEvent } = await t.run(async (ctx) => ({
+      ownerRemoved: await ctx.db.get(ownerToolId),
+      ownerDeclineEvent: await ctx.db
+        .query("automationEvents")
+        .withIndex("by_idempotency_key", (q) =>
+          q.eq("idempotencyKey", `loan:${ownerPendingLoanId}:loan.declined`)
+        )
+        .unique(),
+    }));
+    expect(ownerRemoved?.removedAs).toBe("owner");
+    expect(ownerRemoved?.removedBy).toBe(benUser._id);
+    expect(ownerDeclineEvent?.type).toBe("loan.declined");
+
+    // Own-rows isolation: Ana sees no tools in listMine and no incoming loans; Ben sees no requests in listMyRequests
+    expect(await ana.query(api.tools.listMine, {})).toHaveLength(0);
+    expect(await ana.query(api.loans.listIncoming, { todayUtc: today })).toHaveLength(0);
+    expect(await ben.query(api.loans.listMyRequests, { todayUtc: today })).toHaveLength(0);
+    expect((await ben.query(api.loans.listIncoming, { todayUtc: today })).length).toBeGreaterThan(0);
 
     // 7. Strict zero-email privacy scan across EVERY public query for EVERY caller
     assertZeroEmailLeak(await t.query(api.tools.listPublic, { todayUtc: today }), "listPublic");

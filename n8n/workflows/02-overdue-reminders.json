@@ -238,7 +238,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const items = $input.all();\nconst unpacked = $('Code: Unpack claimed loans').all();\nconst cfg = $('Set: Config').first().json;\nconst convexSiteUrl = String(cfg.convexSiteUrl).replace(/\\/+$/, '');\nconst ts = String(Math.floor(Date.now() / 1000));\nreturn items.map((item, idx) => {\n  const paired = Array.isArray(item.pairedItem) ? item.pairedItem[0]?.item : item.pairedItem?.item;\n  const orig = (unpacked[paired ?? idx] || unpacked[idx]).json;\n  const body = {\n    idempotencyKey: orig.idempotencyKey,\n    loanId: orig.loanId,\n    status: 'sent'\n  };\n  const rawBody = JSON.stringify(body);\n  return {\n    json: {\n      convexSiteUrl,\n      ts,\n      eventId: orig.idempotencyKey,\n      rawBody,\n      sendFailed: false,\n      signingString: `${ts}.POST./api/n8n/reminders/record.${rawBody}`\n    }\n  };\n});"
+        "jsCode": "const items = $input.all();\nconst unpacked = $('Code: Unpack claimed loans').all();\nconst cfg = $('Set: Config').first().json;\nconst convexSiteUrl = String(cfg.convexSiteUrl).replace(/\\/+$/, '');\nconst ts = String(Math.floor(Date.now() / 1000));\nreturn items.map((item) => {\n  const paired = Array.isArray(item.pairedItem) ? item.pairedItem[0]?.item : item.pairedItem?.item;\n  if (typeof paired !== 'number' || !unpacked[paired]) {\n    throw new Error('Missing pairedItem reference for sent reminder item');\n  }\n  const orig = unpacked[paired].json;\n  const body = {\n    idempotencyKey: orig.idempotencyKey,\n    loanId: orig.loanId,\n    status: 'sent'\n  };\n  const rawBody = JSON.stringify(body);\n  return {\n    json: {\n      convexSiteUrl,\n      ts,\n      eventId: orig.idempotencyKey,\n      rawBody,\n      sendFailed: false,\n      signingString: `${ts}.POST./api/n8n/reminders/record.${rawBody}`\n    }\n  };\n});"
       },
       "id": "wf02-record-sent",
       "name": "Code: Build sent record",
@@ -248,13 +248,23 @@
     },
     {
       "parameters": {
-        "jsCode": "const items = $input.all();\nconst unpacked = $('Code: Unpack claimed loans').all();\nconst cfg = $('Set: Config').first().json;\nconst convexSiteUrl = String(cfg.convexSiteUrl).replace(/\\/+$/, '');\nconst ts = String(Math.floor(Date.now() / 1000));\nreturn items.map((item, idx) => {\n  const paired = Array.isArray(item.pairedItem) ? item.pairedItem[0]?.item : item.pairedItem?.item;\n  const orig = (unpacked[paired ?? idx] || unpacked[idx]).json;\n  const errText = item.json?.error?.message || item.json?.error || 'SMTP send failed';\n  const body = {\n    idempotencyKey: orig.idempotencyKey,\n    loanId: orig.loanId,\n    status: 'failed',\n    error: String(errText).slice(0, 200)\n  };\n  const rawBody = JSON.stringify(body);\n  return {\n    json: {\n      convexSiteUrl,\n      ts,\n      eventId: orig.idempotencyKey,\n      rawBody,\n      sendFailed: true,\n      signingString: `${ts}.POST./api/n8n/reminders/record.${rawBody}`\n    }\n  };\n});"
+        "jsCode": "const items = $input.all();\nconst unpacked = $('Code: Unpack claimed loans').all();\nconst cfg = $('Set: Config').first().json;\nconst convexSiteUrl = String(cfg.convexSiteUrl).replace(/\\/+$/, '');\nconst ts = String(Math.floor(Date.now() / 1000));\nreturn items.map((item) => {\n  const paired = Array.isArray(item.pairedItem) ? item.pairedItem[0]?.item : item.pairedItem?.item;\n  if (typeof paired !== 'number' || !unpacked[paired]) {\n    throw new Error('Missing pairedItem reference for failed reminder item');\n  }\n  const orig = unpacked[paired].json;\n  const errText = item.json?.error?.message || item.json?.error || 'SMTP send failed';\n  const body = {\n    idempotencyKey: orig.idempotencyKey,\n    loanId: orig.loanId,\n    status: 'failed',\n    error: String(errText).slice(0, 200)\n  };\n  const rawBody = JSON.stringify(body);\n  return {\n    json: {\n      convexSiteUrl,\n      ts,\n      eventId: orig.idempotencyKey,\n      rawBody,\n      sendFailed: true,\n      signingString: `${ts}.POST./api/n8n/reminders/record.${rawBody}`\n    }\n  };\n});"
       },
       "id": "wf02-record-failed",
       "name": "Code: Build failed record",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
       "position": [2940, 340]
+    },
+    {
+      "parameters": {
+        "mode": "append"
+      },
+      "id": "wf02-merge-records",
+      "name": "Merge: Combine sent & failed",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [3100, 250]
     },
     {
       "parameters": {
@@ -395,9 +405,12 @@
       ]
     },
     "Code: Build sent record": {
-      "main": [[{ "node": "Crypto: Sign POST record", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "Merge: Combine sent & failed", "type": "main", "index": 0 }]]
     },
     "Code: Build failed record": {
+      "main": [[{ "node": "Merge: Combine sent & failed", "type": "main", "index": 1 }]]
+    },
+    "Merge: Combine sent & failed": {
       "main": [[{ "node": "Crypto: Sign POST record", "type": "main", "index": 0 }]]
     },
     "Crypto: Sign POST record": {

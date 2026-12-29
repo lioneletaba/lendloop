@@ -84,7 +84,7 @@ describe("HMAC signing & verification", () => {
       nowMs,
     });
 
-    // Expired (> 300s)
+    // Expired (> 300s in past)
     expect(
       await verifySignedRequest({
         secret,
@@ -94,6 +94,19 @@ describe("HMAC signing & verification", () => {
         pathWithQuery: "/api/n8n/reminders/record",
         rawBody,
         nowMs: nowMs + 301_000,
+      })
+    ).toEqual({ ok: false, reason: "timestamp_out_of_window" });
+
+    // Future (> 300s ahead)
+    expect(
+      await verifySignedRequest({
+        secret,
+        timestampHeader: headers["X-LendLoop-Timestamp"],
+        signatureHeader: headers["X-LendLoop-Signature"],
+        method: "POST",
+        pathWithQuery: "/api/n8n/reminders/record",
+        rawBody,
+        nowMs: nowMs - 301_000,
       })
     ).toEqual({ ok: false, reason: "timestamp_out_of_window" });
 

@@ -99,6 +99,8 @@ export function useHashChoice<T extends string>(
   useEffect(() => {
     const read = () => {
       const raw = decodeURIComponent(window.location.hash.replace(/^#/, ""));
+      // Skip-link landmark hashes must not clobber the active filter or section choice.
+      if (raw === "board-main" || raw === "shelf") return;
       const match = allowedRef.current.find((item) => item === raw);
       setChoice(match ?? fallback);
     };

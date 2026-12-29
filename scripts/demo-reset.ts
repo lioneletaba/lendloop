@@ -9,7 +9,7 @@
  *   npm run demo:reset -- --target local|hosted [--purge-signups]
  */
 import { execFileSync } from "node:child_process";
-import { syncDemoUsers } from "./demo-users";
+import { parseTargetArg, syncDemoUsers } from "./demo-users";
 
 async function clearMailpit(target: "local" | "hosted", demoEnv: Record<string, string>) {
   const baseUrl =
@@ -39,8 +39,7 @@ async function clearMailpit(target: "local" | "hosted", demoEnv: Record<string, 
 
 async function main() {
   const args = process.argv.slice(2);
-  const targetIdx = args.indexOf("--target");
-  const target = (targetIdx >= 0 ? args[targetIdx + 1] : "local") as "local" | "hosted";
+  const target = parseTargetArg(args);
   const purgeSignups = args.includes("--purge-signups");
 
   const { ids, issuer, purged, demoEnv } = await syncDemoUsers({ target, purgeSignups });

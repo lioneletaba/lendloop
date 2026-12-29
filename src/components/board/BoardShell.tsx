@@ -4,7 +4,7 @@ import { SignInButton, useClerk } from "@clerk/nextjs";
 import { useQuery } from "convex/react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { createContext, type ReactNode, useContext } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from "react";
 import { api } from "@convex/_generated/api";
 import { describeErrorCode } from "@/lib/format";
 import { useTodayUtc } from "@/lib/hooks";
@@ -38,6 +38,28 @@ export function BoardShell({ children }: { children: ReactNode }) {
   const todayUtc = useTodayUtc();
   const ready = status === "ready";
   const me = useQuery(api.users.me, ready ? {} : "skip");
+  const resyncAttemptedRef = useRef(false);
+  const [resyncExhausted, setResyncExhausted] = useState(false);
+
+  useEffect(() => {
+    if (me) {
+      resyncAttemptedRef.current = false;
+      return;
+    }
+    if (ready && me === null) {
+      if (!resyncAttemptedRef.current) {
+        resyncAttemptedRef.current = true;
+        retry();
+      } else {
+        const timer = window.setTimeout(() => setResyncExhausted(true), 0);
+        return () => window.clearTimeout(timer);
+      }
+    }
+  }, [ready, me, retry]);
+
+  const effectiveStatus = ready && me === null && resyncExhausted ? "error" : status;
+  const effectiveErrorCode =
+    effectiveStatus === "error" && !errorCode ? "USER_NOT_SYNCED" : errorCode;
   // Same subscription as the Incoming page; Convex shares it. Feeds the tab's count.
   const incoming = useQuery(api.loans.listIncoming, ready && me ? { todayUtc } : "skip");
   const waiting = incoming?.filter((loan) => loan.status === "pending" && !loan.isExpired).length ?? 0;
@@ -101,7 +123,15 @@ export function BoardShell({ children }: { children: ReactNode }) {
           {me ? (
             <MeContext.Provider value={me}>{children}</MeContext.Provider>
           ) : (
-            <SessionState status={status} errorCode={errorCode} retry={retry} />
+            <SessionState
+              status={effectiveStatus}
+              errorCode={effectiveErrorCode}
+              retry={() => {
+                resyncAttemptedRef.current = false;
+                setResyncExhausted(false);
+                retry();
+              }}
+            />
           )}
         </main>
       </NowProvider>

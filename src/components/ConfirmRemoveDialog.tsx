@@ -106,7 +106,7 @@ function ConfirmBody({
         </p>
         <p className="prose-tight text-muted">
           A loan that is already approved carries on until the tool is marked returned. A removed
-          listing can't be restored from the app.
+          listing can&rsquo;t be restored from the app.
         </p>
         {error ? <ErrorNote>{error}</ErrorNote> : null}
       </div>

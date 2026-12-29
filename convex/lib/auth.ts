@@ -39,9 +39,9 @@ export function fallbackDisplayName(subject: string): string {
 export function extractDisplayName(identity: UserIdentity): string {
   const rawName = (identity as Record<string, unknown>).name;
   if (typeof rawName === "string") {
-    const trimmed = rawName.trim();
-    if (trimmed.length > 0 && !trimmed.includes("@")) {
-      return trimmed.slice(0, 80);
+    const cleaned = rawName.replace(/[\x00-\x1f\x7f]+/g, " ").trim();
+    if (cleaned.length > 0 && !cleaned.includes("@")) {
+      return cleaned.slice(0, 80);
     }
   }
   return fallbackDisplayName(identity.subject);

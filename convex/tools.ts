@@ -1,5 +1,4 @@
 import { ConvexError, v } from "convex/values";
-import { internal } from "./_generated/api";
 import { mutation, query } from "./_generated/server";
 import { requireToolOwner, requireUser } from "./lib/auth";
 import { assertClientToday } from "./lib/dates";
@@ -9,6 +8,7 @@ import {
   validateToolDescription,
   validateToolName,
 } from "./lib/loanRules";
+import { enqueueLoanEvent } from "./loans";
 import { toolCategoryValidator, toolConditionValidator } from "./schema";
 
 /**
@@ -229,22 +229,7 @@ export const remove = mutation({
         decidedAt: now,
       });
 
-      const idempotencyKey = `loan:${loan._id}:loan.declined`;
-      const existingEvent = await ctx.db
-        .query("automationEvents")
-        .withIndex("by_idempotency_key", (q) => q.eq("idempotencyKey", idempotencyKey))
-        .unique();
-      if (!existingEvent) {
-        const eventId = await ctx.db.insert("automationEvents", {
-          idempotencyKey,
-          loanId: loan._id,
-          type: "loan.declined",
-          direction: "outbound",
-          status: "pending",
-          attempts: 0,
-        });
-        await ctx.scheduler.runAfter(0, internal.automation.deliver, { eventId });
-      }
+      await enqueueLoanEvent(ctx, loan._id, "loan.declined");
     }
 
     return null;

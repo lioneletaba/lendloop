@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import { addUtcDays, toUtcDateString } from "./lib/dates";
 import { createSignedHeaders } from "./lib/hmac";
@@ -11,7 +11,11 @@ const ISSUER = "https://clerk.lendloop.test";
 const N8N_SECRET = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 
 afterEach(() => {
+  vi.restoreAllMocks();
   delete process.env.N8N_TO_CONVEX_HMAC_SECRET;
+  delete process.env.CONVEX_TO_N8N_HMAC_SECRET;
+  delete process.env.N8N_LOAN_EVENTS_URL;
+  delete process.env.N8N_OVERDUE_RUN_URL;
   delete process.env.DEMO_MODE;
 });
 
@@ -128,6 +132,17 @@ describe("Automation: claim-at-fetch, idempotent write-backs, signed HTTP routes
     });
     expect(failRes.status).toBe(200);
 
+    // Verify stored lastError redacted the email address
+    const storedFail = await t.run(async (ctx) =>
+      ctx.db
+        .query("automationEvents")
+        .withIndex("by_idempotency_key", (q) => q.eq("idempotencyKey", secondLoan.idempotencyKey))
+        .unique()
+    );
+    expect(storedFail?.status).toBe("failed");
+    expect(storedFail?.lastError).not.toContain("@");
+    expect(storedFail?.lastError).toContain("[redacted-email]");
+
     const getHeaders3 = await createSignedHeaders({
       secret: N8N_SECRET,
       method: "GET",
@@ -142,6 +157,66 @@ describe("Automation: claim-at-fetch, idempotent write-backs, signed HTTP routes
     const body3 = (await res3.json()) as { loans: Array<{ loanId: string }> };
     expect(body3.loans).toHaveLength(1);
     expect(body3.loans[0].loanId).toBe(secondLoan.loanId);
+
+    // Re-claimed failed row upgrades cleanly to delivered on subsequent sent write-back
+    const upgradePayload = JSON.stringify({
+      idempotencyKey: secondLoan.idempotencyKey,
+      loanId: secondLoan.loanId,
+      status: "sent",
+    });
+    const upgradeHeaders = await createSignedHeaders({
+      secret: N8N_SECRET,
+      method: "POST",
+      pathWithQuery: "/api/n8n/reminders/record",
+      rawBody: upgradePayload,
+      eventId: "rec-upgrade",
+    });
+    const upgradeRes = await t.fetch("/api/n8n/reminders/record", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...upgradeHeaders },
+      body: upgradePayload,
+    });
+    expect(upgradeRes.status).toBe(200);
+    expect(await upgradeRes.json()).toEqual({ recorded: true, duplicate: false });
+
+    // recordReminder 400 validation paths: mismatched loanId and out-of-range future day
+    const badKeyPayload = JSON.stringify({
+      idempotencyKey: `overdue:wrong_loan:${today}`,
+      loanId: secondLoan.loanId,
+      status: "sent",
+    });
+    const badKeyHeaders = await createSignedHeaders({
+      secret: N8N_SECRET,
+      method: "POST",
+      pathWithQuery: "/api/n8n/reminders/record",
+      rawBody: badKeyPayload,
+      eventId: "rec-bad-key",
+    });
+    const badKeyRes = await t.fetch("/api/n8n/reminders/record", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...badKeyHeaders },
+      body: badKeyPayload,
+    });
+    expect(badKeyRes.status).toBe(400);
+
+    const futureDayPayload = JSON.stringify({
+      idempotencyKey: `overdue:${secondLoan.loanId}:${addUtcDays(today, 2)}`,
+      loanId: secondLoan.loanId,
+      status: "sent",
+    });
+    const futureDayHeaders = await createSignedHeaders({
+      secret: N8N_SECRET,
+      method: "POST",
+      pathWithQuery: "/api/n8n/reminders/record",
+      rawBody: futureDayPayload,
+      eventId: "rec-future",
+    });
+    const futureDayRes = await t.fetch("/api/n8n/reminders/record", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...futureDayHeaders },
+      body: futureDayPayload,
+    });
+    expect(futureDayRes.status).toBe(400);
   });
 
   test("HTTP endpoints reject unsigned, bad-signature, Clerk-only, and missing-secret requests with 401; error fallback key works (R-16, R-17)", async () => {
@@ -152,6 +227,20 @@ describe("Automation: claim-at-fetch, idempotent write-backs, signed HTTP routes
     expect(unconfRes.status).toBe(401);
 
     process.env.N8N_TO_CONVEX_HMAC_SECRET = N8N_SECRET;
+
+    // Bad signature -> 401
+    const badSigHeaders = await createSignedHeaders({
+      secret: "0000000000000000000000000000000000000000000000000000000000000000",
+      method: "GET",
+      pathWithQuery: "/api/n8n/overdue-loans",
+      rawBody: "",
+      eventId: "bad-sig",
+    });
+    const badSigRes = await t.fetch("/api/n8n/overdue-loans", {
+      method: "GET",
+      headers: badSigHeaders,
+    });
+    expect(badSigRes.status).toBe(401);
 
     // Bearer token without HMAC -> 401
     const bearerRes = await t.fetch("/api/n8n/overdue-loans", {
@@ -203,6 +292,123 @@ describe("Automation: claim-at-fetch, idempotent write-backs, signed HTTP routes
     await expect(admin.mutation(api.automation.requestOverdueRun, {})).rejects.toThrow(
       /TOO_SOON/
     );
+  });
+
+  test("recordAttempt retry backoff and deliver action handle 200, 401, timeout, and missing env terminally", async () => {
+    const t = convexTest(schema, modules);
+
+    // 1. Direct recordAttempt backoff sequence: 10s, 60s, 300s, then terminal failed on 4th attempt
+    const retryEventId = await t.run(async (ctx) =>
+      ctx.db.insert("automationEvents", {
+        idempotencyKey: "overdue-run:test-backoff",
+        type: "overdue.run_requested",
+        direction: "outbound",
+        status: "pending",
+        attempts: 0,
+      })
+    );
+    expect(
+      await t.mutation(internal.automation.recordAttempt, {
+        eventId: retryEventId,
+        ok: false,
+        error: "HTTP 502",
+      })
+    ).toEqual({ status: "pending", nextDelayMs: 10_000 });
+    expect(
+      await t.mutation(internal.automation.recordAttempt, {
+        eventId: retryEventId,
+        ok: false,
+        error: "HTTP 502",
+      })
+    ).toEqual({ status: "pending", nextDelayMs: 60_000 });
+    expect(
+      await t.mutation(internal.automation.recordAttempt, {
+        eventId: retryEventId,
+        ok: false,
+        error: "HTTP 502",
+      })
+    ).toEqual({ status: "pending", nextDelayMs: 300_000 });
+    expect(
+      await t.mutation(internal.automation.recordAttempt, {
+        eventId: retryEventId,
+        ok: false,
+        error: "HTTP 502",
+      })
+    ).toEqual({ status: "failed" });
+
+    // 2. deliver with missing env marks row terminally failed immediately (C-06)
+    const missingEnvEventId = await t.run(async (ctx) =>
+      ctx.db.insert("automationEvents", {
+        idempotencyKey: "overdue-run:missing-env",
+        type: "overdue.run_requested",
+        direction: "outbound",
+        status: "pending",
+        attempts: 0,
+      })
+    );
+    await t.action(internal.automation.deliver, { eventId: missingEnvEventId });
+    const missingRow = await t.run(async (ctx) => ctx.db.get(missingEnvEventId));
+    expect(missingRow?.status).toBe("failed");
+    expect(missingRow?.attempts).toBe(1);
+
+    // 3. deliver with 200 OK sends signed headers and marks delivered
+    process.env.N8N_OVERDUE_RUN_URL = "http://localhost:5678/webhook/lendloop/overdue-run";
+    process.env.CONVEX_TO_N8N_HMAC_SECRET = N8N_SECRET;
+
+    const okEventId = await t.run(async (ctx) =>
+      ctx.db.insert("automationEvents", {
+        idempotencyKey: "overdue-run:ok",
+        type: "overdue.run_requested",
+        direction: "outbound",
+        status: "pending",
+        attempts: 0,
+      })
+    );
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response('{"ok":true}', { status: 200 }));
+    await t.action(internal.automation.deliver, { eventId: okEventId });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [, reqInit] = fetchSpy.mock.calls[0];
+    const hdrs = reqInit?.headers as Record<string, string>;
+    expect(hdrs["X-LendLoop-Signature"]).toMatch(/^v1=[0-9a-f]{64}$/);
+    expect(hdrs["X-LendLoop-Timestamp"]).toMatch(/^\d+$/);
+    const okRow = await t.run(async (ctx) => ctx.db.get(okEventId));
+    expect(okRow?.status).toBe("delivered");
+
+    // 4. deliver with 401 records pending attempt 1 with sanitized error (non-terminal)
+    const unauthEventId = await t.run(async (ctx) =>
+      ctx.db.insert("automationEvents", {
+        idempotencyKey: "overdue-run:unauth",
+        type: "overdue.run_requested",
+        direction: "outbound",
+        status: "pending",
+        attempts: 0,
+      })
+    );
+    fetchSpy.mockResolvedValueOnce(new Response("unauthorized", { status: 401 }));
+    await t.action(internal.automation.deliver, { eventId: unauthEventId });
+    const unauthRow = await t.run(async (ctx) => ctx.db.get(unauthEventId));
+    expect(unauthRow?.status).toBe("pending");
+    expect(unauthRow?.attempts).toBe(1);
+    expect(unauthRow?.lastError).toContain("HTTP 401");
+
+    // 5. deliver with fetch timeout records pending attempt 1 with sanitized error
+    const timeoutEventId = await t.run(async (ctx) =>
+      ctx.db.insert("automationEvents", {
+        idempotencyKey: "overdue-run:timeout",
+        type: "overdue.run_requested",
+        direction: "outbound",
+        status: "pending",
+        attempts: 0,
+      })
+    );
+    fetchSpy.mockRejectedValueOnce(new Error("The operation was aborted due to timeout"));
+    await t.action(internal.automation.deliver, { eventId: timeoutEventId });
+    const timeoutRow = await t.run(async (ctx) => ctx.db.get(timeoutEventId));
+    expect(timeoutRow?.status).toBe("pending");
+    expect(timeoutRow?.attempts).toBe(1);
+    expect(timeoutRow?.lastError).toContain("timeout");
   });
 
   test("demo.reset refuses without DEMO_MODE and wipes non-demo rows cleanly when enabled (R-02, R-18)", async () => {

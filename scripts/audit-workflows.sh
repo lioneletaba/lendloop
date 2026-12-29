@@ -1,70 +1,129 @@
 #!/usr/bin/env bash
 # Secret & hygiene audit for exported n8n workflow JSON files.
-# Fails if any workflow contains secrets, non-local production URLs, or real email addresses
-# outside the synthetic RFC 2606 allowlist (@lendloop.example, @example.com).
+# Parses each workflow JSON with Node and walks every string value so minified lines,
+# base64/JWT tokens, $env references, 32+ hex secrets, and non-allowlisted emails cannot slip through.
 set -euo pipefail
 
 WORKFLOW_DIR="${1:-n8n/workflows}"
 
-if [ ! -d "$WORKFLOW_DIR" ]; then
-  echo "ERROR: Workflow directory '$WORKFLOW_DIR' not found."
-  exit 1
-fi
+node - "$WORKFLOW_DIR" <<'NODE'
+const fs = require("node:fs");
+const path = require("node:path");
 
-shopt -s nullglob
-files=("$WORKFLOW_DIR"/*.json)
-if [ ${#files[@]} -eq 0 ]; then
-  echo "ERROR: No workflow JSON files found in '$WORKFLOW_DIR'."
-  exit 1
-fi
+const dir = process.argv[2];
+if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) {
+  console.error(`ERROR: Workflow directory '${dir}' not found.`);
+  process.exit(1);
+}
 
-status=0
-for f in "${files[@]}"; do
-  echo "Auditing $f..."
+const files = fs
+  .readdirSync(dir)
+  .filter((name) => name.endsWith(".json"))
+  .sort()
+  .map((name) => path.join(dir, name));
 
-  # 1. Long hex secrets (32+ hex chars) — exclude n8n UUIDs (which have hyphens) and standard node IDs
-  if grep -En '"[^"]*[0-9a-fA-F]{40,}[^"]*"' "$f" | grep -Ev '"(id|versionId|instanceId|webhookId)"' >/dev/null; then
-    echo "  FAIL: Possible long hex secret found in $f"
-    status=1
-  fi
+if (files.length === 0) {
+  console.error(`ERROR: No workflow JSON files found in '${dir}'.`);
+  process.exit(1);
+}
 
-  # 2. Obvious secret keys or Clerk/Convex/Railway tokens
-  if grep -En '(pk_test_|pk_live_|sk_test_|sk_live_|prod:|dev:|whsec_|re_[A-Za-z0-9]{20,}|discord\.com/api/webhooks|hooks\.slack\.com)' "$f" >/dev/null; then
-    echo "  FAIL: Provider key or real webhook URL found in $f"
-    status=1
-  fi
+const METADATA_KEYS = new Set(["id", "versionId", "instanceId", "webhookId"]);
+const ALLOWED_EMAILS = new Set(["noreply@lendloop.example", "alerts@lendloop.example"]);
 
-  # 3. Non-local deployed URLs (convex.site, convex.cloud, up.railway.app, vercel.app, n8n.cloud)
-  if grep -En 'https?://[^"]*\.(convex\.site|convex\.cloud|up\.railway\.app|vercel\.app|n8n\.cloud|trycloudflare\.com|ngrok)' "$f" >/dev/null; then
-    echo "  FAIL: Deployed/tunnel URL found in exported workflow $f (must be localhost/host.docker.internal placeholder)"
-    status=1
-  fi
+const HEX_SECRET_RE = /\b[0-9a-fA-F]{32,}\b/;
+const PROVIDER_TOKEN_RE =
+  /(pk_test_|pk_live_|sk_test_|sk_live_|whsec_|prod:|dev:|re_[A-Za-z0-9]{20,}|discord\.com\/api\/webhooks|hooks\.slack\.com)/;
+const JWT_RE = /\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/;
+const AUTH_HEADER_RE = /\b(Bearer|Basic)\s+[A-Za-z0-9+/=._-]{12,}/i;
+const ENV_ACCESS_RE = /(\$env\b|process\.env\b)/;
+const DEPLOYED_URL_RE =
+  /https?:\/\/[^\s"']*\.(convex\.site|convex\.cloud|up\.railway\.app|vercel\.app|n8n\.cloud|trycloudflare\.com|ngrok)/i;
+const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
+const BASE64_SECRET_RE = /(?:^|[\s"'=:])([A-Za-z0-9+/]{40,}={0,2})(?:$|[\s"'])/;
 
-  # 4. Plaintext HMAC secret field (Crypto v1 style)
-  if grep -En '"secret"\s*:\s*"[^"]+"' "$f" >/dev/null; then
-    echo "  FAIL: Plaintext secret parameter found in $f (must use n8n Crypto credentials)"
-    status=1
-  fi
+let failed = false;
 
-  # 5. Email addresses outside RFC 2606 placeholders (@lendloop.example, @example.com)
-  emails=$(grep -Eo '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' "$f" | sort -u || true)
-  for em in $emails; do
-    if [[ ! "$em" =~ @(lendloop\.example|example\.com)$ ]]; then
-      echo "  FAIL: Non-placeholder email '$em' found in $f"
-      status=1
-    fi
-  done
+for (const file of files) {
+  console.log(`Auditing ${file}...`);
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch (err) {
+    console.error(`  FAIL: Invalid JSON in ${file}: ${err.message}`);
+    failed = true;
+    continue;
+  }
 
-  # 6. Validate valid JSON
-  if ! node -e "JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'))" "$f"; then
-    echo "  FAIL: Invalid JSON in $f"
-    status=1
-  fi
-done
+  const errors = [];
 
-if [ "$status" -ne 0 ]; then
-  echo "Workflow audit FAILED."
-  exit 1
-fi
+  function walk(node, keyName, trail) {
+    if (typeof node === "string") {
+      const lowerKey = (keyName || "").toLowerCase();
 
-echo "Workflow audit PASSED (${#files[@]} files clean)."
+      if ((lowerKey === "secret" || lowerKey === "hmacsecret" || lowerKey === "password") && node.trim().length > 0) {
+        errors.push(`Plaintext credential field '${trail}' must not be stored in workflow JSON`);
+      }
+
+      if (!METADATA_KEYS.has(keyName || "")) {
+        if (HEX_SECRET_RE.test(node)) {
+          errors.push(`Possible 32+ hex secret at '${trail}'`);
+        }
+        if (BASE64_SECRET_RE.test(node) && !node.includes("\n") && !node.startsWith("http")) {
+          errors.push(`Possible base64 secret at '${trail}'`);
+        }
+      }
+
+      if (PROVIDER_TOKEN_RE.test(node)) {
+        errors.push(`Provider token or real webhook URL at '${trail}'`);
+      }
+      if (JWT_RE.test(node)) {
+        errors.push(`JWT literal found at '${trail}'`);
+      }
+      if (AUTH_HEADER_RE.test(node)) {
+        errors.push(`Authorization header credential literal found at '${trail}'`);
+      }
+      if (ENV_ACCESS_RE.test(node)) {
+        errors.push(`Environment variable access ($env/process.env) found at '${trail}'`);
+      }
+      if (DEPLOYED_URL_RE.test(node)) {
+        errors.push(`Deployed/tunnel URL found at '${trail}' (must use local placeholder)`);
+      }
+
+      const emails = node.match(EMAIL_RE) || [];
+      for (const em of emails) {
+        if (!ALLOWED_EMAILS.has(em.toLowerCase())) {
+          errors.push(`Non-allowlisted email '${em}' found at '${trail}'`);
+        }
+      }
+      return;
+    }
+
+    if (Array.isArray(node)) {
+      node.forEach((item, idx) => walk(item, null, `${trail}[${idx}]`));
+      return;
+    }
+
+    if (node && typeof node === "object") {
+      for (const [k, v] of Object.entries(node)) {
+        walk(v, k, trail ? `${trail}.${k}` : k);
+      }
+    }
+  }
+
+  walk(parsed, null, "$");
+
+  if (errors.length > 0) {
+    failed = true;
+    for (const msg of errors) {
+      console.error(`  FAIL: ${msg}`);
+    }
+  }
+}
+
+if (failed) {
+  console.error("Workflow audit FAILED.");
+  process.exit(1);
+}
+
+console.log(`Workflow audit PASSED (${files.length} files clean).`);
+NODE

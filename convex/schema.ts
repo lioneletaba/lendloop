@@ -102,6 +102,7 @@ export default defineSchema({
     direction: automationDirectionValidator,
     status: automationStatusValidator,
     attempts: v.number(),
+    claimedAt: v.optional(v.number()),
     lastError: v.optional(v.string()),
     deliveredAt: v.optional(v.number()),
     seeded: v.optional(v.boolean()),

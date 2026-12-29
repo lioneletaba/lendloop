@@ -20,10 +20,16 @@ This directory contains the three secret-free exported n8n workflows for LendLoo
    - In Workflow Settings for `01-request-notification` and `02-overdue-reminders`, select `03-error-handler` under **Error Workflow**.
    - Activate all three workflows.
 
-## Secret Hygiene Audit
+## Secret Hygiene & Negative Verification Audit
 
 Before committing any exported workflow JSON, run:
 ```bash
 npm run audit:workflows
 ```
 This fails if any file contains plaintext secrets, provider tokens, non-local URLs, or non-placeholder email addresses.
+
+Because n8n Crypto credential fields are optional in the UI, verify after binding credentials that neither webhook accepts an empty-key signature (both must return `HTTP 401`):
+```bash
+HMAC_SECRET="" ALLOW_EMPTY_HMAC_PROBE=1 npx tsx scripts/signed-curl.ts POST http://127.0.0.1:5678/webhook/lendloop/loan-events '{"eventId":"probe-1"}'
+HMAC_SECRET="" ALLOW_EMPTY_HMAC_PROBE=1 npx tsx scripts/signed-curl.ts POST http://127.0.0.1:5678/webhook/lendloop/overdue-run '{"eventId":"probe-2"}'
+```

@@ -197,6 +197,10 @@ const ERROR_MESSAGES: Record<string, string> = {
   INVALID_DATES:
     "Those dates won't work. Start today or later, and return within 30 days of the start.",
   DATES_TAKEN: "Those dates overlap a loan that is already approved. Try different dates.",
+  TOOL_OVERDUE:
+    "This tool is currently overdue on another loan and cannot be booked until it is returned.",
+  ALREADY_REQUESTED:
+    "You already have a pending request for this tool. Wait for the owner to respond or cancel it first.",
   REQUEST_EXPIRED:
     "The dates on this request have passed, so it can no longer be approved. You can still decline it.",
   TOO_SOON: "An overdue check ran less than a minute ago. Give it a moment, then try again.",

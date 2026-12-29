@@ -7,8 +7,30 @@
  * Usage:
  *   npx tsx scripts/demo-users.ts --target local|hosted [--purge-signups]
  */
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+
+export type DemoTarget = "local" | "hosted";
+
+export function parseTargetArg(argv: string[]): DemoTarget {
+  let raw: string | undefined;
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--target") {
+      if (i + 1 >= argv.length || argv[i + 1].startsWith("--")) {
+        throw new Error("Missing value for --target (expected 'local' or 'hosted').");
+      }
+      raw = argv[i + 1];
+      i += 1;
+    } else if (arg.startsWith("--target=")) {
+      raw = arg.slice("--target=".length);
+    }
+  }
+  if (raw === undefined) return "local";
+  if (raw === "local" || raw === "hosted") return raw;
+  throw new Error(`Invalid --target '${raw}'. Expected strictly 'local' or 'hosted'.`);
+}
 
 function loadEnvFile(filePath: string): Record<string, string> {
   if (!fs.existsSync(filePath)) return {};
@@ -23,6 +45,18 @@ function loadEnvFile(filePath: string): Record<string, string> {
     out[key] = val;
   }
   return out;
+}
+
+function readLocalConvexIssuer(): string | undefined {
+  try {
+    const out = execFileSync("npx", ["convex", "env", "get", "CLERK_JWT_ISSUER_DOMAIN"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return out.startsWith("https://") ? out : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 interface DemoUserSpec {
@@ -55,8 +89,23 @@ async function clerkRequest<T>(
   return (text ? JSON.parse(text) : null) as T;
 }
 
+async function listAllClerkUsers(
+  secretKey: string
+): Promise<Array<{ id: string; email_addresses: Array<{ email_address: string }> }>> {
+  const pageSize = 100;
+  const users: Array<{ id: string; email_addresses: Array<{ email_address: string }> }> = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const page = await clerkRequest<
+      Array<{ id: string; email_addresses: Array<{ email_address: string }> }>
+    >(secretKey, "GET", `/users?limit=${pageSize}&offset=${offset}`);
+    users.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return users;
+}
+
 export async function syncDemoUsers(options: {
-  target: "local" | "hosted";
+  target: DemoTarget;
   purgeSignups: boolean;
 }) {
   const root = process.cwd();
@@ -71,7 +120,9 @@ export async function syncDemoUsers(options: {
   const issuer =
     options.target === "hosted"
       ? demoEnv.CLERK_DEMO_JWT_ISSUER_DOMAIN || process.env.CLERK_DEMO_JWT_ISSUER_DOMAIN
-      : localEnv.CLERK_JWT_ISSUER_DOMAIN || process.env.CLERK_JWT_ISSUER_DOMAIN;
+      : localEnv.CLERK_JWT_ISSUER_DOMAIN ||
+        process.env.CLERK_JWT_ISSUER_DOMAIN ||
+        readLocalConvexIssuer();
 
   if (!clerkSecret || !issuer) {
     throw new Error(
@@ -79,12 +130,22 @@ export async function syncDemoUsers(options: {
     );
   }
 
+  const requireEmail = (envVal: string | undefined, localFallback: string, label: string) => {
+    if (envVal && envVal.includes("@")) return envVal;
+    if (options.target === "hosted") {
+      throw new Error(
+        `Missing explicit ${label} in .env.demo.local for hosted target (refusing predictable public fallback).`
+      );
+    }
+    return localFallback;
+  };
+
   const specs: DemoUserSpec[] = [
     {
       key: "lender",
       firstName: "Ben",
       lastName: "Okafor",
-      email: demoEnv.DEMO_LENDER_EMAIL || "ben.okafor@example.com",
+      email: requireEmail(demoEnv.DEMO_LENDER_EMAIL, "ben.okafor@example.com", "DEMO_LENDER_EMAIL"),
       password: demoEnv.DEMO_LENDER_PASSWORD || "",
       role: "user",
     },
@@ -92,7 +153,7 @@ export async function syncDemoUsers(options: {
       key: "borrower",
       firstName: "Ana",
       lastName: "Costa",
-      email: demoEnv.DEMO_BORROWER_EMAIL || "ana.costa@example.com",
+      email: requireEmail(demoEnv.DEMO_BORROWER_EMAIL, "ana.costa@example.com", "DEMO_BORROWER_EMAIL"),
       password: demoEnv.DEMO_BORROWER_PASSWORD || "",
       role: "user",
     },
@@ -100,7 +161,7 @@ export async function syncDemoUsers(options: {
       key: "admin",
       firstName: "Maya",
       lastName: "Chen",
-      email: demoEnv.DEMO_ADMIN_EMAIL || "maya.chen@example.com",
+      email: requireEmail(demoEnv.DEMO_ADMIN_EMAIL, "maya.chen@example.com", "DEMO_ADMIN_EMAIL"),
       password: demoEnv.DEMO_ADMIN_PASSWORD || "",
       role: "admin",
     },
@@ -112,9 +173,7 @@ export async function syncDemoUsers(options: {
     }
   }
 
-  const allUsers = await clerkRequest<
-    Array<{ id: string; email_addresses: Array<{ email_address: string }> }>
-  >(clerkSecret, "GET", "/users?limit=100");
+  const allUsers = await listAllClerkUsers(clerkSecret);
 
   const ids: Record<DemoUserSpec["key"], { id: string; email: string }> = {} as never;
   const keepIds = new Set<string>();
@@ -134,6 +193,8 @@ export async function syncDemoUsers(options: {
         last_name: spec.lastName,
         password: spec.password,
         skip_password_checks: true,
+      });
+      await clerkRequest(clerkSecret, "PATCH", `/users/${userId}/metadata`, {
         public_metadata: { role: spec.role },
       });
       // Revoke active sessions so reset returns accounts cleanly.
@@ -176,8 +237,7 @@ export async function syncDemoUsers(options: {
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const args = process.argv.slice(2);
-  const targetIdx = args.indexOf("--target");
-  const target = (targetIdx >= 0 ? args[targetIdx + 1] : "local") as "local" | "hosted";
+  const target = parseTargetArg(args);
   const purgeSignups = args.includes("--purge-signups");
 
   syncDemoUsers({ target, purgeSignups })

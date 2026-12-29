@@ -3,6 +3,7 @@ import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import { addUtcDays, toUtcDateString } from "./lib/dates";
+import { deriveToolAvailability } from "./lib/loanRules";
 import schema from "./schema";
 
 const modules = import.meta.glob("./**/*.ts");
@@ -78,6 +79,32 @@ describe("Loan lifecycle, overlap, expiry, overdue blocking & todayUtc validatio
       })
     ).rejects.toThrow(/INVALID_DATES/);
 
+    // Control chars in tool name are rejected (header-injection guard)
+    await expect(
+      ben.mutation(api.tools.create, {
+        name: "Drill\r\nBcc: evil@example.com",
+        category: "power_tools",
+        condition: "good",
+        description: "Bad name",
+      })
+    ).rejects.toThrow(/INVALID_TOOL_NAME/);
+
+    // Inclusive 30-day boundary succeeds; 31 days fails
+    const exact30 = await ana.mutation(api.loans.request, {
+      toolId,
+      startDate: addUtcDays(today, 10),
+      endDate: addUtcDays(today, 40),
+    });
+    // Duplicate pending request by same borrower on same tool is rejected
+    await expect(
+      ana.mutation(api.loans.request, {
+        toolId,
+        startDate: addUtcDays(today, 12),
+        endDate: addUtcDays(today, 14),
+      })
+    ).rejects.toThrow(/ALREADY_REQUESTED/);
+    await ana.mutation(api.loans.cancel, { loanId: exact30 });
+
     // Two overlapping pending requests -> first approves, second fails with DATES_TAKEN
     const req1 = await ana.mutation(api.loans.request, {
       toolId,
@@ -92,6 +119,20 @@ describe("Loan lifecycle, overlap, expiry, overdue blocking & todayUtc validatio
     await ben.mutation(api.loans.approve, { loanId: req1 });
     await expect(ben.mutation(api.loans.approve, { loanId: req2 })).rejects.toThrow(
       /DATES_TAKEN/
+    );
+    // INVALID_STATE guards on non-pending / non-approved transitions
+    await expect(ben.mutation(api.loans.approve, { loanId: req1 })).rejects.toThrow(
+      /INVALID_STATE/
+    );
+    await expect(ana.mutation(api.loans.cancel, { loanId: req1 })).rejects.toThrow(
+      /INVALID_STATE/
+    );
+    await expect(ben.mutation(api.loans.markReturned, { loanId: req2 })).rejects.toThrow(
+      /INVALID_STATE/
+    );
+    await ben.mutation(api.loans.decline, { loanId: req2 });
+    await expect(ben.mutation(api.loans.decline, { loanId: req2 })).rejects.toThrow(
+      /INVALID_STATE/
     );
 
     // Expired pending request cannot be approved (R-07)
@@ -129,18 +170,26 @@ describe("Loan lifecycle, overlap, expiry, overdue blocking & todayUtc validatio
       });
     });
 
+    // Overdue loan returns onLoanUntil: undefined so UI shows "until it is returned" (not a past date)
+    expect(
+      deriveToolAvailability(
+        [{ startDate: addUtcDays(today, -5), endDate: addUtcDays(today, -2), status: "approved" }],
+        today
+      )
+    ).toEqual({ availability: "on_loan", onLoanUntil: undefined });
+
     // Public list hides currently on-loan / overdue tool
     const publicTools = await t.query(api.tools.listPublic, { todayUtc: today });
     expect(publicTools.map((x) => x.name)).not.toContain("Pressure Washer");
 
-    // Booking future dates D+10..D+12 is blocked while overdue loan is still unreturned!
+    // Booking future dates D+10..D+12 is blocked with TOOL_OVERDUE while overdue loan is unreturned!
     await expect(
       carla.mutation(api.loans.request, {
         toolId: overdueToolId,
         startDate: addUtcDays(today, 10),
         endDate: addUtcDays(today, 12),
       })
-    ).rejects.toThrow(/DATES_TAKEN/);
+    ).rejects.toThrow(/TOOL_OVERDUE/);
 
     // Lender marks overdue loan returned -> immediately unblocked & available again!
     await ben.mutation(api.loans.markReturned, { loanId: overdueLoanId });

@@ -37,7 +37,7 @@ export const listHealth = query({
         ctx.db
           .query("automationEvents")
           .withIndex("by_status", (q) => q.eq("status", "pending"))
-          .order("desc")
+          .order("asc")
           .take(50),
         ctx.db
           .query("automationEvents")
@@ -49,16 +49,21 @@ export const listHealth = query({
           .withIndex("by_status_endDate", (q) =>
             q.eq("status", "approved").lt("endDate", today)
           )
-          .take(MAX_LIST_ROWS),
+          .take(MAX_LIST_ROWS + 1),
         ctx.db.query("automationEvents").order("desc").take(40),
       ]);
 
+    const overdueTruncated = approvedLoans.length > MAX_LIST_ROWS;
+    const boundedOverdue = overdueTruncated
+      ? approvedLoans.slice(0, MAX_LIST_ROWS)
+      : approvedLoans;
+
     const stuckRows = pendingRows.filter(
-      (ev) => now - ev._creationTime > STUCK_THRESHOLD_MS
+      (ev) => now - (ev.claimedAt ?? ev._creationTime) > STUCK_THRESHOLD_MS
     );
 
     let remindedToday = 0;
-    for (const loan of approvedLoans) {
+    for (const loan of boundedOverdue) {
       const key = `overdue:${loan._id}:${today}`;
       const ev = await ctx.db
         .query("automationEvents")
@@ -84,7 +89,8 @@ export const listHealth = query({
     });
 
     return {
-      overdueNow: approvedLoans.length,
+      overdueNow: boundedOverdue.length,
+      overdueTruncated,
       remindedToday,
       failedEvents: failedRows.map(projectEvent),
       stuckEvents: stuckRows.map(projectEvent),
@@ -182,6 +188,7 @@ export const recordAttempt = internalMutation({
     eventId: v.id("automationEvents"),
     ok: v.boolean(),
     error: v.optional(v.string()),
+    terminal: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
     const event = await ctx.db.get(args.eventId);
@@ -201,7 +208,7 @@ export const recordAttempt = internalMutation({
     }
 
     const sanitized = sanitizeErrorMessage(args.error ?? "Delivery failed");
-    if (attempts < MAX_ATTEMPTS) {
+    if (!args.terminal && attempts < MAX_ATTEMPTS) {
       await ctx.db.patch(event._id, {
         status: "pending",
         attempts,
@@ -232,6 +239,7 @@ export const deliver = internalAction({
       await ctx.runMutation(internal.automation.recordAttempt, {
         eventId: args.eventId,
         ok: false,
+        terminal: true,
         error: "Payload source not found",
       });
       return null;
@@ -247,6 +255,7 @@ export const deliver = internalAction({
       await ctx.runMutation(internal.automation.recordAttempt, {
         eventId: args.eventId,
         ok: false,
+        terminal: true,
         error: "Missing N8N target URL or CONVEX_TO_N8N_HMAC_SECRET",
       });
       return null;
@@ -311,13 +320,6 @@ export const deliver = internalAction({
 export const claimOverdue = internalMutation({
   args: { today: v.string() },
   handler: async (ctx, args) => {
-    const overdueLoans = await ctx.db
-      .query("loans")
-      .withIndex("by_status_endDate", (q) =>
-        q.eq("status", "approved").lt("endDate", args.today)
-      )
-      .take(MAX_LIST_ROWS);
-
     const claimed: Array<{
       loanId: string;
       toolName: string;
@@ -328,48 +330,68 @@ export const claimOverdue = internalMutation({
       idempotencyKey: string;
     }> = [];
 
-    for (const loan of overdueLoans) {
-      const idempotencyKey = `overdue:${loan._id}:${args.today}`;
-      const existing = await ctx.db
-        .query("automationEvents")
-        .withIndex("by_idempotency_key", (q) => q.eq("idempotencyKey", idempotencyKey))
-        .unique();
+    let cursor: string | null = null;
+    let isDone = false;
 
-      if (existing && (existing.status === "pending" || existing.status === "delivered")) {
-        continue;
-      }
+    while (!isDone && claimed.length < MAX_LIST_ROWS) {
+      const page = await ctx.db
+        .query("loans")
+        .withIndex("by_status_endDate", (q) =>
+          q.eq("status", "approved").lt("endDate", args.today)
+        )
+        .paginate({ numItems: 100, cursor });
 
-      const [tool, borrower] = await Promise.all([
-        ctx.db.get(loan.toolId),
-        ctx.db.get(loan.borrowerId),
-      ]);
-      if (!tool || !borrower) continue;
+      for (const loan of page.page) {
+        if (claimed.length >= MAX_LIST_ROWS) break;
 
-      if (existing && existing.status === "failed") {
-        await ctx.db.patch(existing._id, {
-          status: "pending",
-          lastError: undefined,
-        });
-      } else {
-        await ctx.db.insert("automationEvents", {
-          idempotencyKey,
+        const idempotencyKey = `overdue:${loan._id}:${args.today}`;
+        const existing = await ctx.db
+          .query("automationEvents")
+          .withIndex("by_idempotency_key", (q) => q.eq("idempotencyKey", idempotencyKey))
+          .unique();
+
+        if (existing && (existing.status === "pending" || existing.status === "delivered")) {
+          continue;
+        }
+
+        const [tool, borrower] = await Promise.all([
+          ctx.db.get(loan.toolId),
+          ctx.db.get(loan.borrowerId),
+        ]);
+        if (!tool || !borrower) continue;
+
+        const now = Date.now();
+        if (existing && existing.status === "failed") {
+          await ctx.db.patch(existing._id, {
+            status: "pending",
+            claimedAt: now,
+            lastError: undefined,
+          });
+        } else {
+          await ctx.db.insert("automationEvents", {
+            idempotencyKey,
+            loanId: loan._id,
+            type: "reminder.overdue",
+            direction: "inbound",
+            status: "pending",
+            attempts: 0,
+            claimedAt: now,
+          });
+        }
+
+        claimed.push({
           loanId: loan._id,
-          type: "reminder.overdue",
-          direction: "inbound",
-          status: "pending",
-          attempts: 0,
+          toolName: tool.name,
+          endDate: loan.endDate,
+          daysOverdue: daysBetween(loan.endDate, args.today),
+          borrowerName: borrower.name,
+          borrowerEmail: borrower.email,
+          idempotencyKey,
         });
       }
 
-      claimed.push({
-        loanId: loan._id,
-        toolName: tool.name,
-        endDate: loan.endDate,
-        daysOverdue: daysBetween(loan.endDate, args.today),
-        borrowerName: borrower.name,
-        borrowerEmail: borrower.email,
-        idempotencyKey,
-      });
+      isDone = page.isDone;
+      cursor = page.continueCursor;
     }
 
     return claimed;

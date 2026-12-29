@@ -92,17 +92,20 @@ export function deriveToolAvailability(
     .sort((a, b) => a.endDate.localeCompare(b.endDate));
 
   if (active.length > 0) {
+    const hasOverdue = active.some((l) => l.endDate < todayUtc);
     return {
       availability: "on_loan",
-      onLoanUntil: active[0].endDate,
+      onLoanUntil: hasOverdue ? undefined : active[0].endDate,
     };
   }
   return { availability: "available" };
 }
 
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
 export function validateToolName(raw: string): string {
   const name = raw.trim();
-  if (name.length < 2 || name.length > 60) {
+  if (name.length < 2 || name.length > 60 || CONTROL_CHAR_RE.test(name)) {
     throw new ConvexError("INVALID_TOOL_NAME");
   }
   return name;
