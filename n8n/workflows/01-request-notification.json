@@ -1,0 +1,184 @@
+{
+  "id": "lendloop-wf01",
+  "name": "01-request-notification",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop/loan-events",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "wf01-webhook",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [220, 300],
+      "webhookId": "lendloop-loan-events"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst headers = {};\nfor (const [k, v] of Object.entries(item.json.headers || {})) {\n  headers[k.toLowerCase()] = String(v ?? '');\n}\n\nlet rawBody = '';\nif (item.binary && item.binary.data) {\n  const buf = await this.helpers.getBinaryDataBuffer(0, 'data');\n  rawBody = buf.toString('utf8');\n} else if (typeof item.json.body === 'string') {\n  rawBody = item.json.body;\n} else {\n  rawBody = JSON.stringify(item.json.body ?? {});\n}\n\nconst ts = headers['x-lendloop-timestamp'] || '';\nconst sig = headers['x-lendloop-signature'] || '';\nconst nowSec = Math.floor(Date.now() / 1000);\nconst tsValid = /^\\d+$/.test(ts) && Math.abs(nowSec - Number(ts)) <= 300;\nconst sigValidFormat = /^v1=[0-9a-f]{64}$/.test(sig);\nconst providedHex = sigValidFormat ? sig.slice(3) : '';\n\nlet pathname = '/webhook/lendloop/loan-events';\nif (typeof item.json.webhookUrl === 'string') {\n  try {\n    const u = new URL(item.json.webhookUrl);\n    pathname = u.pathname + u.search;\n  } catch {}\n}\n\nconst signingString = `${ts}.POST.${pathname}.${rawBody}`;\nreturn [{\n  json: {\n    rawBody,\n    providedHex,\n    precheckOk: tsValid && sigValidFormat,\n    signingString,\n  }\n}];"
+      },
+      "id": "wf01-build-signing",
+      "name": "Code: Build signing string",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.signingString }}",
+        "dataPropertyName": "computedHex",
+        "encoding": "hex"
+      },
+      "id": "wf01-crypto",
+      "name": "Crypto: Hmac",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [700, 300],
+      "credentials": {
+        "crypto": {
+          "id": "CRED_CONVEX_TO_N8N",
+          "name": "LendLoop · Convex to n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst a = String(item.providedHex || '');\nconst b = String(item.computedHex || '');\nlet match = item.precheckOk === true && a.length === 64 && a.length === b.length;\nif (match) {\n  let diff = 0;\n  for (let i = 0; i < a.length; i++) {\n    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);\n  }\n  match = diff === 0;\n}\n\nlet payload = null;\nif (match) {\n  try {\n    payload = JSON.parse(item.rawBody);\n  } catch {\n    match = false;\n  }\n}\n\nreturn [{ json: { valid: match, payload } }];"
+      },
+      "id": "wf01-check-sig",
+      "name": "Code: Check signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [940, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "sig-ok",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "wf01-if",
+      "name": "IF: Signature valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1160, 300]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"error\":\"unauthorized\"}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "wf01-resp-401",
+      "name": "Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1400, 440]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, eventId: $json.payload.eventId }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "wf01-resp-200",
+      "name": "Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1400, 200]
+    },
+    {
+      "parameters": {
+        "jsCode": "const p = $input.first().json.payload;\nconst labels = {\n  'loan.requested': {\n    subject: `New borrow request for ${p.toolName}`,\n    body: `Hi ${p.recipient.name},\\n\\n${p.actorFirstName} requested to borrow \"${p.toolName}\" from ${p.startDate} to ${p.endDate} (UTC).\\nOpen LendLoop -> Incoming Requests to approve or decline.\\n\\n— LendLoop`\n  },\n  'loan.approved': {\n    subject: `Approved: ${p.toolName} (${p.startDate} to ${p.endDate})`,\n    body: `Hi ${p.recipient.name},\\n\\n${p.actorFirstName} approved your borrow request for \"${p.toolName}\" (${p.startDate} to ${p.endDate} UTC).\\n\\n— LendLoop`\n  },\n  'loan.declined': {\n    subject: `Update on your request for ${p.toolName}`,\n    body: `Hi ${p.recipient.name},\\n\\nYour request for \"${p.toolName}\" (${p.startDate} to ${p.endDate} UTC) was declined.\\n\\n— LendLoop`\n  },\n  'loan.cancelled': {\n    subject: `Request cancelled for ${p.toolName}`,\n    body: `Hi ${p.recipient.name},\\n\\n${p.actorFirstName} cancelled their borrow request for \"${p.toolName}\" (${p.startDate} to ${p.endDate} UTC).\\n\\n— LendLoop`\n  },\n  'loan.returned': {\n    subject: `Marked returned: ${p.toolName}`,\n    body: `Hi ${p.recipient.name},\\n\\n${p.actorFirstName} marked \"${p.toolName}\" as returned. Thanks for sharing with your neighbors!\\n\\n— LendLoop`\n  }\n};\nconst tpl = labels[p.type] || {\n  subject: `LendLoop update for ${p.toolName}`,\n  body: `Hi ${p.recipient.name},\\n\\nThere is an update (${p.type}) on \"${p.toolName}\" (${p.startDate} to ${p.endDate} UTC).\\n\\n— LendLoop`\n};\nreturn [{\n  json: {\n    eventId: p.eventId,\n    toEmail: p.recipient.email,\n    subject: tpl.subject,\n    text: tpl.body\n  }\n}];"
+      },
+      "id": "wf01-build-msg",
+      "name": "Code: Build message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1640, 200]
+    },
+    {
+      "parameters": {
+        "fromEmail": "noreply@lendloop.example",
+        "toEmail": "={{ $json.toEmail }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {}
+      },
+      "id": "wf01-send-email",
+      "name": "Send Email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1880, 200],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "credentials": {
+        "smtp": {
+          "id": "CRED_MAILPIT_SMTP",
+          "name": "LendLoop · Mailpit SMTP"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [[{ "node": "Code: Build signing string", "type": "main", "index": 0 }]]
+    },
+    "Code: Build signing string": {
+      "main": [[{ "node": "Crypto: Hmac", "type": "main", "index": 0 }]]
+    },
+    "Crypto: Hmac": {
+      "main": [[{ "node": "Code: Check signature", "type": "main", "index": 0 }]]
+    },
+    "Code: Check signature": {
+      "main": [[{ "node": "IF: Signature valid", "type": "main", "index": 0 }]]
+    },
+    "IF: Signature valid": {
+      "main": [
+        [{ "node": "Respond 200", "type": "main", "index": 0 }],
+        [{ "node": "Respond 401", "type": "main", "index": 0 }]
+      ]
+    },
+    "Respond 200": {
+      "main": [[{ "node": "Code: Build message", "type": "main", "index": 0 }]]
+    },
+    "Code: Build message": {
+      "main": [[{ "node": "Send Email", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "errorWorkflow": "lendloop-wf03"
+  },
+  "active": false
+}

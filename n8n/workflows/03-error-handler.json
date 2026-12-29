@@ -1,0 +1,149 @@
+{
+  "id": "lendloop-wf03",
+  "name": "03-error-handler",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "wf03-error-trigger",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "wf03-cfg-url",
+              "name": "convexSiteUrl",
+              "value": "http://host.docker.internal:3211",
+              "type": "string"
+            },
+            {
+              "id": "wf03-cfg-alert",
+              "name": "alertEmail",
+              "value": "alerts@lendloop.example",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "wf03-config",
+      "name": "Set: Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [440, 300],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst convexSiteUrl = String(item.convexSiteUrl || 'http://host.docker.internal:3211').replace(/\\/+$/, '');\nconst alertEmail = String(item.alertEmail || 'alerts@lendloop.example');\nconst exec = item.execution || {};\nconst wf = item.workflow || {};\nconst rawMsg = String((exec.error && exec.error.message) || item.message || 'Workflow execution failed');\nconst cleanMsg = rawMsg\n  .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}/g, '[redacted-email]')\n  .replace(/Bearer\\s+[A-Za-z0-9._-]+/gi, 'Bearer [redacted]')\n  .replace(/\\b[0-9a-fA-F]{32,}\\b/g, '[redacted-hex]')\n  .slice(0, 300);\n\nconst payload = {\n  workflowId: String(wf.id || 'unknown'),\n  workflowName: String(wf.name || 'unknown-workflow'),\n  message: cleanMsg\n};\nif (exec.id) payload.executionId = String(exec.id);\nif (exec.lastNodeExecuted) payload.lastNode = String(exec.lastNodeExecuted);\n\nconst rawBody = JSON.stringify(payload);\nconst ts = String(Math.floor(Date.now() / 1000));\nconst eventId = payload.executionId ? `n8n-error:${payload.executionId}` : `n8n-error:${payload.workflowId}:${ts}`;\n\nreturn [{\n  json: {\n    convexSiteUrl,\n    alertEmail,\n    ts,\n    eventId,\n    rawBody,\n    signingString: `${ts}.POST./api/n8n/errors.${rawBody}`,\n    alertSubject: `[LendLoop n8n Error] ${payload.workflowName}`,\n    alertText: `Workflow: ${payload.workflowName} (${payload.workflowId})\\nExecution: ${payload.executionId || 'unsaved'}\\nNode: ${payload.lastNode || 'unknown'}\\nError: ${payload.message}\\n\\n— LendLoop Error Handler`\n  }\n}];"
+      },
+      "id": "wf03-sanitize",
+      "name": "Code: Sanitize & build error payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [680, 300],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.signingString }}",
+        "dataPropertyName": "computedHex",
+        "encoding": "hex"
+      },
+      "id": "wf03-crypto",
+      "name": "Crypto: Sign error POST",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [920, 300],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "crypto": {
+          "id": "CRED_N8N_TO_CONVEX",
+          "name": "LendLoop · n8n to Convex"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.convexSiteUrl + '/api/n8n/errors' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "X-LendLoop-Timestamp", "value": "={{ $json.ts }}" },
+            { "name": "X-LendLoop-Signature", "value": "={{ 'v1=' + $json.computedHex }}" },
+            { "name": "X-LendLoop-Event-Id", "value": "={{ $json.eventId }}" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "wf03-http-post",
+      "name": "HTTP Request: Record error in Convex",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1160, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "fromEmail": "noreply@lendloop.example",
+        "toEmail": "={{ $('Code: Sanitize & build error payload').first().json.alertEmail }}",
+        "subject": "={{ $('Code: Sanitize & build error payload').first().json.alertSubject }}",
+        "emailFormat": "text",
+        "text": "={{ $('Code: Sanitize & build error payload').first().json.alertText }}",
+        "options": {}
+      },
+      "id": "wf03-send-alert",
+      "name": "Send Email: Error alert",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [1400, 300],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "smtp": {
+          "id": "CRED_MAILPIT_SMTP",
+          "name": "LendLoop · Mailpit SMTP"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [[{ "node": "Set: Config", "type": "main", "index": 0 }]]
+    },
+    "Set: Config": {
+      "main": [[{ "node": "Code: Sanitize & build error payload", "type": "main", "index": 0 }]]
+    },
+    "Code: Sanitize & build error payload": {
+      "main": [[{ "node": "Crypto: Sign error POST", "type": "main", "index": 0 }]]
+    },
+    "Crypto: Sign error POST": {
+      "main": [[{ "node": "HTTP Request: Record error in Convex", "type": "main", "index": 0 }]]
+    },
+    "HTTP Request: Record error in Convex": {
+      "main": [[{ "node": "Send Email: Error alert", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true
+  },
+  "active": false
+}

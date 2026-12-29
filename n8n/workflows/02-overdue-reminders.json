@@ -1,0 +1,425 @@
+{
+  "id": "lendloop-wf02",
+  "name": "02-overdue-reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "wf02-schedule",
+      "name": "Schedule Trigger (09:00 UTC)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [200, 180]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop/overdue-run",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "wf02-webhook-run",
+      "name": "Webhook: Admin Run Now",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [200, 420],
+      "webhookId": "lendloop-overdue-run"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first();\nconst headers = {};\nfor (const [k, v] of Object.entries(item.json.headers || {})) {\n  headers[k.toLowerCase()] = String(v ?? '');\n}\nlet rawBody = '';\nif (item.binary && item.binary.data) {\n  const buf = await this.helpers.getBinaryDataBuffer(0, 'data');\n  rawBody = buf.toString('utf8');\n} else if (typeof item.json.body === 'string') {\n  rawBody = item.json.body;\n} else {\n  rawBody = JSON.stringify(item.json.body ?? {});\n}\nconst ts = headers['x-lendloop-timestamp'] || '';\nconst sig = headers['x-lendloop-signature'] || '';\nconst nowSec = Math.floor(Date.now() / 1000);\nconst tsValid = /^\\d+$/.test(ts) && Math.abs(nowSec - Number(ts)) <= 300;\nconst sigValidFormat = /^v1=[0-9a-f]{64}$/.test(sig);\nlet pathname = '/webhook/lendloop/overdue-run';\nif (typeof item.json.webhookUrl === 'string') {\n  try {\n    const u = new URL(item.json.webhookUrl);\n    pathname = u.pathname + u.search;\n  } catch {}\n}\nreturn [{\n  json: {\n    providedHex: sigValidFormat ? sig.slice(3) : '',\n    precheckOk: tsValid && sigValidFormat,\n    signingString: `${ts}.POST.${pathname}.${rawBody}`\n  }\n}];"
+      },
+      "id": "wf02-run-build-sig",
+      "name": "Code: Build run-now signing string",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [440, 420]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.signingString }}",
+        "dataPropertyName": "computedHex",
+        "encoding": "hex"
+      },
+      "id": "wf02-run-crypto",
+      "name": "Crypto: Verify run-now",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [660, 420],
+      "credentials": {
+        "crypto": {
+          "id": "CRED_CONVEX_TO_N8N",
+          "name": "LendLoop · Convex to n8n"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst a = String(item.providedHex || '');\nconst b = String(item.computedHex || '');\nlet match = item.precheckOk === true && a.length === 64 && a.length === b.length;\nif (match) {\n  let diff = 0;\n  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);\n  match = diff === 0;\n}\nreturn [{ json: { valid: match } }];"
+      },
+      "id": "wf02-run-check",
+      "name": "Code: Check run-now signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [880, 420]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "run-sig-ok",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "wf02-run-if",
+      "name": "IF: Run-now valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [1080, 420]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"error\":\"unauthorized\"}",
+        "options": { "responseCode": 401 }
+      },
+      "id": "wf02-run-401",
+      "name": "Respond 401 (run-now)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1300, 520]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"ok\":true,\"accepted\":true}",
+        "options": { "responseCode": 200 }
+      },
+      "id": "wf02-run-200",
+      "name": "Respond 200 (run-now)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1300, 340]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-url",
+              "name": "convexSiteUrl",
+              "value": "http://host.docker.internal:3211",
+              "type": "string"
+            },
+            {
+              "id": "cfg-alert",
+              "name": "alertEmail",
+              "value": "alerts@lendloop.example",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "wf02-config",
+      "name": "Set: Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1540, 240]
+    },
+    {
+      "parameters": {
+        "jsCode": "const cfg = $input.first().json;\nconst convexSiteUrl = String(cfg.convexSiteUrl).replace(/\\/+$/, '');\nconst ts = String(Math.floor(Date.now() / 1000));\nconst path = '/api/n8n/overdue-loans';\nreturn [{\n  json: {\n    convexSiteUrl,\n    alertEmail: cfg.alertEmail,\n    ts,\n    eventId: `overdue-fetch-${ts}`,\n    signingString: `${ts}.GET.${path}.`\n  }\n}];"
+      },
+      "id": "wf02-build-get",
+      "name": "Code: Build GET signing string",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1760, 240]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.signingString }}",
+        "dataPropertyName": "computedHex",
+        "encoding": "hex"
+      },
+      "id": "wf02-sign-get",
+      "name": "Crypto: Sign GET",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [1980, 240],
+      "credentials": {
+        "crypto": {
+          "id": "CRED_N8N_TO_CONVEX",
+          "name": "LendLoop · n8n to Convex"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $json.convexSiteUrl + '/api/n8n/overdue-loans' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "X-LendLoop-Timestamp", "value": "={{ $json.ts }}" },
+            { "name": "X-LendLoop-Signature", "value": "={{ 'v1=' + $json.computedHex }}" },
+            { "name": "X-LendLoop-Event-Id", "value": "={{ $json.eventId }}" }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "wf02-http-get",
+      "name": "HTTP Request: Claim overdue loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [2200, 240],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const resp = $input.first().json;\nconst cfg = $('Set: Config').first().json;\nconst convexSiteUrl = String(cfg.convexSiteUrl).replace(/\\/+$/, '');\nconst loans = Array.isArray(resp.loans) ? resp.loans : [];\nreturn loans.map((loan) => ({\n  json: {\n    convexSiteUrl,\n    loanId: loan.loanId,\n    toolName: loan.toolName,\n    endDate: loan.endDate,\n    daysOverdue: loan.daysOverdue,\n    borrowerName: loan.borrowerName,\n    borrowerEmail: loan.borrowerEmail,\n    idempotencyKey: loan.idempotencyKey,\n    subject: `Reminder: \"${loan.toolName}\" is ${loan.daysOverdue} day(s) overdue`,\n    text: `Hi ${loan.borrowerName},\\n\\nFriendly reminder that \"${loan.toolName}\" was due back on ${loan.endDate} (UTC) and is now ${loan.daysOverdue} day(s) overdue.\\nPlease coordinate return with your neighbor so they can mark it returned in LendLoop.\\n\\n— LendLoop`\n  }\n}));"
+      },
+      "id": "wf02-unpack",
+      "name": "Code: Unpack claimed loans",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2440, 240]
+    },
+    {
+      "parameters": {
+        "fromEmail": "noreply@lendloop.example",
+        "toEmail": "={{ $json.borrowerEmail }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {}
+      },
+      "id": "wf02-send-email",
+      "name": "Send Email: Overdue reminder",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [2680, 240],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000,
+      "onError": "continueErrorOutput",
+      "credentials": {
+        "smtp": {
+          "id": "CRED_MAILPIT_SMTP",
+          "name": "LendLoop · Mailpit SMTP"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst unpacked = $('Code: Unpack claimed loans').all();\nconst cfg = $('Set: Config').first().json;\nconst convexSiteUrl = String(cfg.convexSiteUrl).replace(/\\/+$/, '');\nconst ts = String(Math.floor(Date.now() / 1000));\nreturn items.map((item, idx) => {\n  const paired = Array.isArray(item.pairedItem) ? item.pairedItem[0]?.item : item.pairedItem?.item;\n  const orig = (unpacked[paired ?? idx] || unpacked[idx]).json;\n  const body = {\n    idempotencyKey: orig.idempotencyKey,\n    loanId: orig.loanId,\n    status: 'sent'\n  };\n  const rawBody = JSON.stringify(body);\n  return {\n    json: {\n      convexSiteUrl,\n      ts,\n      eventId: orig.idempotencyKey,\n      rawBody,\n      sendFailed: false,\n      signingString: `${ts}.POST./api/n8n/reminders/record.${rawBody}`\n    }\n  };\n});"
+      },
+      "id": "wf02-record-sent",
+      "name": "Code: Build sent record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2940, 160]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst unpacked = $('Code: Unpack claimed loans').all();\nconst cfg = $('Set: Config').first().json;\nconst convexSiteUrl = String(cfg.convexSiteUrl).replace(/\\/+$/, '');\nconst ts = String(Math.floor(Date.now() / 1000));\nreturn items.map((item, idx) => {\n  const paired = Array.isArray(item.pairedItem) ? item.pairedItem[0]?.item : item.pairedItem?.item;\n  const orig = (unpacked[paired ?? idx] || unpacked[idx]).json;\n  const errText = item.json?.error?.message || item.json?.error || 'SMTP send failed';\n  const body = {\n    idempotencyKey: orig.idempotencyKey,\n    loanId: orig.loanId,\n    status: 'failed',\n    error: String(errText).slice(0, 200)\n  };\n  const rawBody = JSON.stringify(body);\n  return {\n    json: {\n      convexSiteUrl,\n      ts,\n      eventId: orig.idempotencyKey,\n      rawBody,\n      sendFailed: true,\n      signingString: `${ts}.POST./api/n8n/reminders/record.${rawBody}`\n    }\n  };\n});"
+      },
+      "id": "wf02-record-failed",
+      "name": "Code: Build failed record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [2940, 340]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.signingString }}",
+        "dataPropertyName": "computedHex",
+        "encoding": "hex"
+      },
+      "id": "wf02-sign-post",
+      "name": "Crypto: Sign POST record",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [3200, 240],
+      "credentials": {
+        "crypto": {
+          "id": "CRED_N8N_TO_CONVEX",
+          "name": "LendLoop · n8n to Convex"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.convexSiteUrl + '/api/n8n/reminders/record' }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "X-LendLoop-Timestamp", "value": "={{ $json.ts }}" },
+            { "name": "X-LendLoop-Signature", "value": "={{ 'v1=' + $json.computedHex }}" },
+            { "name": "X-LendLoop-Event-Id", "value": "={{ $json.eventId }}" }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "wf02-http-post",
+      "name": "HTTP Request: Record reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [3440, 240],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "jsCode": "const sentItems = $('Crypto: Sign POST record').all();\nconst anyFailed = sentItems.some((i) => i.json.sendFailed === true);\nreturn [{ json: { anyFailed, processed: sentItems.length } }];"
+      },
+      "id": "wf02-check-failed",
+      "name": "Code: Check any failed sends",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [3680, 240]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": { "caseSensitive": true, "leftValue": "", "typeValidation": "strict" },
+          "conditions": [
+            {
+              "id": "any-failed",
+              "leftValue": "={{ $json.anyFailed }}",
+              "rightValue": true,
+              "operator": { "type": "boolean", "operation": "equals" }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "wf02-if-failed",
+      "name": "IF: Any send failed",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [3900, 240]
+    },
+    {
+      "parameters": {
+        "errorMessage": "One or more overdue reminder emails failed to send (recorded as failed in Convex)."
+      },
+      "id": "wf02-stop-error",
+      "name": "Stop And Error",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [4140, 180]
+    }
+  ],
+  "connections": {
+    "Schedule Trigger (09:00 UTC)": {
+      "main": [[{ "node": "Set: Config", "type": "main", "index": 0 }]]
+    },
+    "Webhook: Admin Run Now": {
+      "main": [[{ "node": "Code: Build run-now signing string", "type": "main", "index": 0 }]]
+    },
+    "Code: Build run-now signing string": {
+      "main": [[{ "node": "Crypto: Verify run-now", "type": "main", "index": 0 }]]
+    },
+    "Crypto: Verify run-now": {
+      "main": [[{ "node": "Code: Check run-now signature", "type": "main", "index": 0 }]]
+    },
+    "Code: Check run-now signature": {
+      "main": [[{ "node": "IF: Run-now valid", "type": "main", "index": 0 }]]
+    },
+    "IF: Run-now valid": {
+      "main": [
+        [{ "node": "Respond 200 (run-now)", "type": "main", "index": 0 }],
+        [{ "node": "Respond 401 (run-now)", "type": "main", "index": 0 }]
+      ]
+    },
+    "Respond 200 (run-now)": {
+      "main": [[{ "node": "Set: Config", "type": "main", "index": 0 }]]
+    },
+    "Set: Config": {
+      "main": [[{ "node": "Code: Build GET signing string", "type": "main", "index": 0 }]]
+    },
+    "Code: Build GET signing string": {
+      "main": [[{ "node": "Crypto: Sign GET", "type": "main", "index": 0 }]]
+    },
+    "Crypto: Sign GET": {
+      "main": [[{ "node": "HTTP Request: Claim overdue loans", "type": "main", "index": 0 }]]
+    },
+    "HTTP Request: Claim overdue loans": {
+      "main": [[{ "node": "Code: Unpack claimed loans", "type": "main", "index": 0 }]]
+    },
+    "Code: Unpack claimed loans": {
+      "main": [[{ "node": "Send Email: Overdue reminder", "type": "main", "index": 0 }]]
+    },
+    "Send Email: Overdue reminder": {
+      "main": [
+        [{ "node": "Code: Build sent record", "type": "main", "index": 0 }],
+        [{ "node": "Code: Build failed record", "type": "main", "index": 0 }]
+      ]
+    },
+    "Code: Build sent record": {
+      "main": [[{ "node": "Crypto: Sign POST record", "type": "main", "index": 0 }]]
+    },
+    "Code: Build failed record": {
+      "main": [[{ "node": "Crypto: Sign POST record", "type": "main", "index": 0 }]]
+    },
+    "Crypto: Sign POST record": {
+      "main": [[{ "node": "HTTP Request: Record reminder", "type": "main", "index": 0 }]]
+    },
+    "HTTP Request: Record reminder": {
+      "main": [[{ "node": "Code: Check any failed sends", "type": "main", "index": 0 }]]
+    },
+    "Code: Check any failed sends": {
+      "main": [[{ "node": "IF: Any send failed", "type": "main", "index": 0 }]]
+    },
+    "IF: Any send failed": {
+      "main": [
+        [{ "node": "Stop And Error", "type": "main", "index": 0 }],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "errorWorkflow": "lendloop-wf03"
+  },
+  "active": false
+}
