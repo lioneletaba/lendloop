@@ -11,6 +11,7 @@ const ISSUER = "https://clerk.lendloop.test";
 const N8N_SECRET = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   delete process.env.N8N_TO_CONVEX_HMAC_SECRET;
   delete process.env.CONVEX_TO_N8N_HMAC_SECRET;
@@ -272,6 +273,7 @@ describe("Automation: claim-at-fetch, idempotent write-backs, signed HTTP routes
   });
 
   test("requestOverdueRun uses overdue_run branch (R-12) and enforces 60 s sliding throttle (R-08)", async () => {
+    vi.useFakeTimers();
     const t = convexTest(schema, modules);
     const admin = t.withIdentity({
       tokenIdentifier: `${ISSUER}|maya`,
@@ -295,6 +297,7 @@ describe("Automation: claim-at-fetch, idempotent write-backs, signed HTTP routes
   });
 
   test("recordAttempt retry backoff and deliver action handle 200, 401, timeout, and missing env terminally", async () => {
+    vi.useFakeTimers();
     const t = convexTest(schema, modules);
 
     // 1. Direct recordAttempt backoff sequence: 10s, 60s, 300s, then terminal failed on 4th attempt
@@ -366,7 +369,7 @@ describe("Automation: claim-at-fetch, idempotent write-backs, signed HTTP routes
     );
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(new Response('{"ok":true}', { status: 200 }));
+      .mockImplementation(async () => new Response('{"ok":true}', { status: 200 }));
     await t.action(internal.automation.deliver, { eventId: okEventId });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [, reqInit] = fetchSpy.mock.calls[0];
@@ -386,7 +389,7 @@ describe("Automation: claim-at-fetch, idempotent write-backs, signed HTTP routes
         attempts: 0,
       })
     );
-    fetchSpy.mockResolvedValueOnce(new Response("unauthorized", { status: 401 }));
+    fetchSpy.mockImplementation(async () => new Response("unauthorized", { status: 401 }));
     await t.action(internal.automation.deliver, { eventId: unauthEventId });
     const unauthRow = await t.run(async (ctx) => ctx.db.get(unauthEventId));
     expect(unauthRow?.status).toBe("pending");
@@ -403,7 +406,9 @@ describe("Automation: claim-at-fetch, idempotent write-backs, signed HTTP routes
         attempts: 0,
       })
     );
-    fetchSpy.mockRejectedValueOnce(new Error("The operation was aborted due to timeout"));
+    fetchSpy.mockImplementation(async () => {
+      throw new Error("The operation was aborted due to timeout");
+    });
     await t.action(internal.automation.deliver, { eventId: timeoutEventId });
     const timeoutRow = await t.run(async (ctx) => ctx.db.get(timeoutEventId));
     expect(timeoutRow?.status).toBe("pending");

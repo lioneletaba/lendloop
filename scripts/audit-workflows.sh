@@ -90,12 +90,13 @@ for (const file of files) {
         errors.push(`Environment variable access ($env/process.env) found at '${trail}'`);
       }
 
-      // Check every URL strictly against local/RFC2606 host allowlist
+      // Check every URL strictly against local/RFC2606 host allowlist (including static host prefix before {{ }})
       const urls = node.match(URL_RE) || [];
       for (const rawUrl of urls) {
-        if (rawUrl.includes("{{")) continue;
+        const staticPrefix = rawUrl.split("{{")[0];
+        if (/^https?:\/\/$/i.test(staticPrefix)) continue;
         try {
-          const host = new URL(rawUrl).hostname.toLowerCase();
+          const host = new URL(staticPrefix).hostname.toLowerCase();
           if (!ALLOWED_URL_HOSTS.has(host) && !host.endsWith(".example")) {
             errors.push(`Non-local URL '${rawUrl}' found at '${trail}'`);
           }
@@ -110,8 +111,13 @@ for (const file of files) {
         }
         // Strip scheme+host+path of benign URLs while preserving query/fragment & all multi-line code tokens
         const scrubbed = node.replace(/https?:\/\/[^?\s#"'`]+/gi, " ");
-        for (const tok of scrubbed.split(/[\s"'`,;:(){}\[\]<>&?]+/)) {
-          if (looksLikeHighEntropySecret(tok)) {
+        for (const rawTok of scrubbed.split(/[\s"'`,;:(){}\[\]<>&?#]+/)) {
+          const candidates = [rawTok];
+          const eqIdx = rawTok.indexOf("=");
+          if (eqIdx > 0 && eqIdx < rawTok.length - 2) {
+            candidates.push(rawTok.slice(eqIdx + 1));
+          }
+          if (candidates.some((tok) => looksLikeHighEntropySecret(tok))) {
             errors.push(`Possible base64/high-entropy secret token at '${trail}'`);
             break;
           }
