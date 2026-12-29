@@ -11,11 +11,13 @@ This directory contains the three secret-free exported n8n workflows for LendLoo
 1. **Create 3 Credentials in n8n:**
    - **Crypto** → Name: `LendLoop · Convex to n8n` → Hmac Secret = `CONVEX_TO_N8N_HMAC_SECRET`
    - **Crypto** → Name: `LendLoop · n8n to Convex` → Hmac Secret = `N8N_TO_CONVEX_HMAC_SECRET`
-   - **SMTP** → Name: `LendLoop · Mailpit SMTP` → Host: `mailpit` (local Docker) or `mailpit.railway.internal` (Railway), Port: `1025`, SSL/TLS: off, User/Password: empty
-2. **Import the 3 JSON files** from `n8n/workflows/` and bind the credentials in each Crypto and Send Email node.
+   - **Delivery channel:**
+     - **Local Docker (default in exported JSONs):** **SMTP** → Name: `LendLoop · Mailpit SMTP` → Host: `mailpit`, Port: `1025`, SSL/TLS: off, User/Password: empty
+     - **Hosted (n8n Cloud):** **Discord Webhook** (`discordWebhookApi`) → Name: `LendLoop · Discord Webhook` (swap the `Send Email` nodes for Discord Webhook nodes; emails are omitted from Discord channel posts for data minimization)
+2. **Import the 3 JSON files** from `n8n/workflows/` and bind the credentials in each Crypto and delivery node.
 3. **Configure `Set: Config` in BOTH Workflow 02 and Workflow 03:**
    - Local Docker + Convex local deployment: `convexSiteUrl = http://host.docker.internal:3211`, `alertEmail = alerts@lendloop.example`
-   - Hosted (Railway + Convex Prod): `convexSiteUrl = https://<your-prod-deployment>.convex.site`, `alertEmail = alerts@lendloop.example`
+   - Hosted (n8n Cloud + Convex Prod): `convexSiteUrl = https://<your-prod-deployment>.convex.site`, `alertEmail = alerts@lendloop.example`
 4. **Link Error Workflow & Activate:**
    - In Workflow Settings for `01-request-notification` and `02-overdue-reminders`, select `03-error-handler` under **Error Workflow**.
    - Activate all three workflows.

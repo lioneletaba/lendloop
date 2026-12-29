@@ -3,9 +3,10 @@ node_modules/
 .pnp
 .pnp.*
 
-# Next.js
+# Next.js & Vercel
 .next/
 out/
+.vercel/
 
 # Testing & Coverage
 coverage/
@@ -35,3 +36,4 @@ npm-debug.log*
 pnpm-debug.log*
 *.tsbuildinfo
 next-env.d.ts
+.vercel
