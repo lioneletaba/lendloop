@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.*
+
+# Next.js
+.next/
+out/
+
+# Testing & Coverage
+coverage/
+
+# Environment & Secrets (NEVER commit secrets or demo credentials)
+.env
+.env.local
+.env.*.local
+.env.demo.local
+n8n/.env
+
+# Convex generated/local runtime state
+.convex/
+
+# OS & Logs
+.DS_Store
+*.log
+npm-debug.log*
+pnpm-debug.log*
+*.tsbuildinfo
+next-env.d.ts
