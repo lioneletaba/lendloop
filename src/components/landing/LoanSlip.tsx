@@ -10,21 +10,21 @@ import { StatusPill } from "../ui/StatusPill";
 const STAGES: Array<{ status: DisplayStatus; lines: Array<{ kind: string; text: string }> }> = [
   {
     status: "pending",
-    lines: [{ kind: "Request", text: "Owner emailed" }],
+    lines: [{ kind: "Request", text: "Owner notified" }],
   },
   {
     status: "approved",
     lines: [
-      { kind: "Approval", text: "Borrower emailed" },
-      { kind: "Request", text: "Owner emailed" },
+      { kind: "Approval", text: "Borrower notified" },
+      { kind: "Request", text: "Owner notified" },
     ],
   },
   {
     status: "returned",
     lines: [
-      { kind: "Return", text: "Borrower emailed" },
-      { kind: "Approval", text: "Borrower emailed" },
-      { kind: "Request", text: "Owner emailed" },
+      { kind: "Return", text: "Borrower notified" },
+      { kind: "Approval", text: "Borrower notified" },
+      { kind: "Request", text: "Owner notified" },
     ],
   },
 ];

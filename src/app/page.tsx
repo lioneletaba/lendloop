@@ -87,8 +87,8 @@ export default async function LandingPage() {
                 <li>
                   <h3>Pick your dates</h3>
                   <p>
-                    Choose a pick-up day and a return day, up to 30 days apart. The owner gets an
-                    email with your request.
+                    Choose a pick-up day and a return day, up to 30 days apart. The owner is
+                    notified with your request.
                   </p>
                 </li>
                 <li>
@@ -102,7 +102,7 @@ export default async function LandingPage() {
                   <h3>Bring it back</h3>
                   <p>
                     The owner marks it returned and it goes back on the shelf. Run late, and a
-                    reminder email finds you each day until it&rsquo;s home.
+                    daily overdue reminder is triggered until it&rsquo;s home.
                   </p>
                 </li>
               </ol>
@@ -123,10 +123,10 @@ export default async function LandingPage() {
               </dd>
             </div>
             <div>
-              <dt>The emails nobody wants to write</dt>
+              <dt>The notifications nobody wants to write</dt>
               <dd>
-                A request, an approval, a decline, a return: each one sends a single email to the
-                person who needs to know.
+                A request, an approval, a decline, a return: each one triggers a single automated
+                notification for the person who needs to know.
               </dd>
             </div>
             <div>

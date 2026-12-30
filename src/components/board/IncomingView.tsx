@@ -35,10 +35,10 @@ export function IncomingView() {
     try {
       if (action === "approve") {
         await approveLoan({ loanId });
-        notify(`Approved. ${borrower} will get an email about ${toolName}.`);
+        notify(`Approved. ${borrower} will be notified about ${toolName}.`);
       } else if (action === "decline") {
         await declineLoan({ loanId });
-        notify(`Declined. ${borrower} will get an email.`);
+        notify(`Declined. ${borrower} will be notified.`);
       } else {
         await markReturned({ loanId });
         notify(`${toolName} is back on the shelf.`);
@@ -79,8 +79,8 @@ export function IncomingView() {
             </Link>
           }
         >
-          When a neighbor asks for one of your tools, the request lands here and you get an email.
-          Listing a tool is what makes that possible.
+          When a neighbor asks for one of your tools, the request lands here and you get a
+          notification. Listing a tool is what makes that possible.
         </EmptyState>
       </>
     );
@@ -142,7 +142,7 @@ export function IncomingView() {
                     "These dates overlap a loan you already approved for this tool. Approving will be refused until that loan is returned or the dates change.";
                 } else if (status === "overdue") {
                   const late = daysBetweenUtc(loan.endDate, todayUtc);
-                  note = `Was due ${formatDay(loan.endDate)}, ${plural(late, "day")} ago. ${borrower} gets a reminder email each day until you mark it returned.`;
+                  note = `Was due ${formatDay(loan.endDate)}, ${plural(late, "day")} ago. ${borrower} gets a daily overdue reminder until you mark it returned.`;
                 } else if (loan.status === "declined" && loan.statusReason === "tool_removed") {
                   note = "Declined automatically when the listing was removed.";
                 }

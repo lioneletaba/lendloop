@@ -154,17 +154,27 @@ export const EVENT_TYPE_LABELS: Record<AutomationEventType, string> = {
   "overdue.run_requested": "Overdue check",
 };
 
+const IS_DEMO_MODE = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
+
 /**
- * One activity line. A delivered loan event means n8n accepted the signed webhook and
- * queued the email, which is all Convex can know, so the label says exactly that (R-15).
+ * One activity line. In local mode n8n delivers via Mailpit SMTP; in hosted demo mode
+ * n8n Cloud records a logged mock notification, so labels reflect actual delivery.
  */
 export function describeActivity(
   event: Pick<ActivityEvent, "type" | "status" | "attempts">
 ): { text: string; tone: "ok" | "wait" | "fail" } {
   if (event.type === "reminder.overdue") {
-    if (event.status === "delivered") return { text: "Overdue reminder sent", tone: "ok" };
+    if (event.status === "delivered") {
+      return {
+        text: IS_DEMO_MODE ? "Overdue reminder logged (n8n)" : "Overdue reminder sent",
+        tone: "ok",
+      };
+    }
     if (event.status === "failed") return { text: "Overdue reminder failed", tone: "fail" };
-    return { text: "Overdue reminder being sent", tone: "wait" };
+    return {
+      text: IS_DEMO_MODE ? "Overdue reminder logging" : "Overdue reminder being sent",
+      tone: "wait",
+    };
   }
   if (event.type === "overdue.run_requested") {
     if (event.status === "delivered") return { text: "Overdue check started (n8n)", tone: "ok" };
@@ -174,7 +184,12 @@ export function describeActivity(
   if (event.type === "workflow.error") {
     return { text: "Workflow error reported by n8n", tone: "fail" };
   }
-  if (event.status === "delivered") return { text: "Notification queued (n8n)", tone: "ok" };
+  if (event.status === "delivered") {
+    return {
+      text: IS_DEMO_MODE ? "Notification logged (n8n)" : "Notification queued (n8n)",
+      tone: "ok",
+    };
+  }
   if (event.status === "failed") {
     const tries = event.attempts === 1 ? "1 try" : `${event.attempts} tries`;
     return { text: `Notification failed after ${tries}`, tone: "fail" };

@@ -69,14 +69,13 @@ function ConfirmBody({
   const pending = tool.pendingCount;
   let pendingLine: string;
   if (pending === undefined) {
-    pendingLine =
-      "Any pending requests for it are declined, and those borrowers are told by email.";
+    pendingLine = "Any pending requests for it are declined, and those borrowers are notified.";
   } else if (pending === 0) {
     pendingLine = "It has no pending requests, so nobody is waiting on an answer.";
   } else {
     pendingLine = `${plural(pending, "pending request")} will be declined, and ${
       pending === 1 ? "that borrower is" : "those borrowers are"
-    } told by email.`;
+    } notified.`;
   }
 
   async function confirm() {

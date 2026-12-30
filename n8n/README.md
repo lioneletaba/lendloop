@@ -13,7 +13,7 @@ This directory contains the three secret-free exported n8n workflows for LendLoo
    - **Crypto** → Name: `LendLoop · n8n to Convex` → Hmac Secret = `N8N_TO_CONVEX_HMAC_SECRET`
    - **Delivery channel:**
      - **Local Docker (default in exported JSONs):** **SMTP** → Name: `LendLoop · Mailpit SMTP` → Host: `mailpit`, Port: `1025`, SSL/TLS: off, User/Password: empty
-     - **Hosted (n8n Cloud):** **Discord Webhook** (`discordWebhookApi`) → Name: `LendLoop · Discord Webhook` (swap the `Send Email` nodes for Discord Webhook nodes; emails are omitted from Discord channel posts for data minimization)
+     - **Hosted demo (n8n Cloud):** Replace the `Send Email` nodes with a minimal-fields logged mock Code node (keeping HMAC verification, retries, idempotent write-backs, and `03-error-handler` unchanged)
 2. **Import the 3 JSON files** from `n8n/workflows/` and bind the credentials in each Crypto and delivery node.
 3. **Configure `Set: Config` in BOTH Workflow 02 and Workflow 03:**
    - Local Docker + Convex local deployment: `convexSiteUrl = http://host.docker.internal:3211`, `alertEmail = alerts@lendloop.example`

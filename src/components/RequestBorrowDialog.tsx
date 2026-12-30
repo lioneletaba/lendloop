@@ -41,7 +41,7 @@ export function RequestBorrowDialog({ open, formKey, tool, todayUtc, onClose }: 
       title={tool ? `Request ${tool.name}` : "Request to borrow"}
       description={
         tool
-          ? `${firstName(tool.ownerName)} gets an email and decides. Nothing is booked until they approve.`
+          ? `${firstName(tool.ownerName)} is notified and decides. Nothing is booked until they approve.`
           : undefined
       }
     >
@@ -133,7 +133,7 @@ function RequestForm({
     setServerError(null);
     try {
       await requestLoan({ toolId: tool._id, startDate, endDate });
-      notify(`Request sent. ${firstName(tool.ownerName)} will get an email.`);
+      notify(`Request sent. ${firstName(tool.ownerName)} will be notified.`);
       onBusyChange(false);
       onDone();
     } catch (error) {

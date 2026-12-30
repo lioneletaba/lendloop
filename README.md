@@ -11,7 +11,7 @@ LendLoop is a neighborhood tool-lending board where neighbors list tools they ar
 - **Frontend:** Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS v4, native browser motion APIs (`<dialog>` + `@starting-style`, Popover API, View Transitions API, `prefers-reduced-motion`) — hosted on **Vercel Hobby** (free tier)
 - **Authentication & Roles:** Clerk (`publicMetadata.role` forwarded as a custom JWT claim)
 - **Backend & Database:** Convex (real-time queries, serializable ACID mutations, internal actions/scheduler, HTTP actions using Web Crypto `crypto.subtle`) — hosted on **Convex Free**
-- **Workflow Automation:** **n8n** — self-hosted via **Docker Compose + Mailpit** locally, and hosted on **n8n Cloud** (14-day free trial) with a dedicated **Discord Webhook** channel in the hosted demo
+- **Workflow Automation:** **n8n** — self-hosted via **Docker Compose + Mailpit SMTP** locally, and hosted on **n8n Cloud** (14-day free trial) emitting minimal **logged mock notifications** in the hosted demo
 
 ---
 
@@ -26,7 +26,7 @@ Browser (Next.js App Router)
   │                       ──► Convex queries/mutations (RBAC + ownership enforced in every handler)
   │
   ▼ (atomic outbox in Convex mutation -> scheduled internalAction with 4 retries)
-Convex ──► Signed POST (HMAC-SHA256, CONVEX_TO_N8N_HMAC_SECRET) ──► n8n WF 01 (Request Notification) ──► Mailpit SMTP (local) / Discord Webhook (hosted)
+Convex ──► Signed POST (HMAC-SHA256, CONVEX_TO_N8N_HMAC_SECRET) ──► n8n WF 01 (Request Notification) ──► Mailpit SMTP (local) / Logged Mock (hosted)
                                                                 ──► n8n WF 02 (Overdue Reminders: Daily 09:00 UTC + signed admin Run Now)
 Convex ◄── Signed GET  /api/n8n/overdue-loans    (claim at fetch) ◄─┘
 Convex ◄── Signed POST /api/n8n/reminders/record (idempotent)     ◄─┘
@@ -176,7 +176,6 @@ npm run audit:workflows  # Verifies zero secrets/prod URLs/real emails in n8n/wo
 | `DEMO_MODE` | No | `convex env set` | `convex env set --prod` | Gates `internal.demo.reset` |
 | `N8N_ENCRYPTION_KEY` | Yes | `n8n/.env` | Managed by n8n Cloud | Encrypts local self-hosted n8n credentials at rest |
 | `N8N_WEBHOOK_URL` | No | `n8n/.env` (`http://localhost:5678/`) | Managed by n8n Cloud | Public webhook base URL advertised by self-hosted n8n |
-| Discord Webhook URL | Yes | Unused locally (Mailpit SMTP) | n8n Cloud `discordWebhookApi` Credential | Delivers hosted demo notifications without exposing user emails |
 
 > **Security Guardrail:** `CONVEX_DEPLOY_KEY` is **never** stored as a Vercel runtime environment variable. Production Convex functions are deployed via CLI (`npx convex deploy`) or a dedicated CI job.
 
@@ -186,7 +185,7 @@ npm run audit:workflows  # Verifies zero secrets/prod URLs/real emails in n8n/wo
 
 1. **Authentication & Role Revocation:** Upgrade Clerk from a Development instance to a **Clerk Production instance** on a custom domain (`auth.lendloop.app`), disable Test Mode, enforce MFA for admins, and subscribe to Clerk `user.updated` webhooks (verified via Svix) to record role changes in an append-only audit trail and invalidate stale sessions immediately rather than waiting up to ~60 s for JWT refresh.
 2. **Infrastructure & n8n Reliability (AWS / Managed):** Move off the 14-day n8n Cloud trial onto either a paid **n8n Cloud Pro** plan or self-hosted n8n in queue mode on **AWS ECS/Fargate** backed by **RDS PostgreSQL** + **ElastiCache Redis**, with **AWS Secrets Manager** for rotated HMAC keys and **ALB + WAF** (or Cloudflare WAF) enforcing payload size limits, rate limiting, and nonce-based replay protection inside the 300 s window on `/api/n8n/*` and `/webhook/*`.
-3. **Email Delivery & Privacy:** Replace local Mailpit / hosted Discord webhook with **AWS SES** or **Resend** on a verified domain with SPF/DKIM/DMARC, bounce/complaint webhooks, and per-user notification preferences so each neighbor receives private email directly.
+3. **Email Delivery & Privacy:** Replace local Mailpit / hosted logged mock notifications with **AWS SES** or **Resend** on a verified domain with SPF/DKIM/DMARC, bounce/complaint webhooks, and per-user notification preferences so each neighbor receives private email directly.
 4. **Replay & Idempotency Hardening:** Add a short-TTL nonce store (or Redis `SET NX EX 600`) to block same-window replays of `GET /api/n8n/overdue-loans`, and upgrade reminder claiming to include a lease expiry + run token so a crashed n8n worker can safely auto-recover after lease timeout.
 5. **Auditability & Observability:** Add an immutable append-only `auditLog` table (actor, role, action, target, before/after diff, timestamp) for all admin and loan actions, and ship structured JSON logs + traces + dead-letter alerts to **Datadog** and **Sentry** with alerts on failed/stuck `automationEvents` and `workflow.error` spikes.
 6. **Domain Scale:** Add per-neighborhood IANA time zones (instead of a single UTC cutoff), cursor-based pagination and full-text search on tools, and moderated photo uploads via Convex file storage with EXIF stripping.

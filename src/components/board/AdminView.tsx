@@ -70,7 +70,7 @@ export function AdminView() {
     <>
       <PageHeader
         title="Admin"
-        lede="Every loan, every listing, the Trusted Lender badge and the health of the email automation."
+        lede="Every loan, every listing, the Trusted Lender badge and the health of the n8n automation."
       />
 
       <div className="chip-bar" role="group" aria-label="Admin sections">
@@ -504,7 +504,9 @@ function AdminAutomation() {
           Automation Health
         </h2>
         <p className="section-hint">
-          n8n checks for overdue loans every day at 09:00 UTC and emails each borrower once per day.
+          {process.env.NEXT_PUBLIC_DEMO_MODE === "true"
+            ? "n8n checks for overdue loans daily at 09:00 UTC and logs one mock reminder per overdue borrower per day (local Docker sends Mailpit emails)."
+            : "n8n checks for overdue loans every day at 09:00 UTC and notifies each borrower once per day."}
         </p>
       </div>
 
