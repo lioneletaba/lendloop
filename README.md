@@ -189,3 +189,9 @@ npm run audit:workflows  # Verifies zero secrets/prod URLs/real emails in n8n/wo
 4. **Replay & Idempotency Hardening:** Add a short-TTL nonce store (or Redis `SET NX EX 600`) to block same-window replays of `GET /api/n8n/overdue-loans`, and upgrade reminder claiming to include a lease expiry + run token so a crashed n8n worker can safely auto-recover after lease timeout.
 5. **Auditability & Observability:** Add an immutable append-only `auditLog` table (actor, role, action, target, before/after diff, timestamp) for all admin and loan actions, and ship structured JSON logs + traces + dead-letter alerts to **Datadog** and **Sentry** with alerts on failed/stuck `automationEvents` and `workflow.error` spikes.
 6. **Domain Scale:** Add per-neighborhood IANA time zones (instead of a single UTC cutoff), cursor-based pagination and full-text search on tools, and moderated photo uploads via Convex file storage with EXIF stripping.
+
+---
+
+## How I worked
+
+I researched LendLoop and built a detailed plan with the help of an LLM. That plan went through an adversarial review before I settled on the final version for implementation. I made the design decisions, and an LLM helped write the code, which went through several rounds of review. Automated tests cover access control, privacy, signed requests, and duplicate prevention.
